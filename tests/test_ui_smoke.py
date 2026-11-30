@@ -52,6 +52,8 @@ class UiSmokeTests(unittest.TestCase):
 
             onboarding = Onboarding(window)
             self.assertEqual(onboarding.stack.count(), 4)
+            onboarding.reject()
+            self.assertTrue(config.get("onboarding_done"))
             onboarding.deleteLater()
             self.app.processEvents()
 

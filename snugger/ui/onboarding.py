@@ -399,3 +399,10 @@ class Onboarding(QDialog):
     def _skip(self) -> None:
         self.window.config.set("onboarding_done", True)
         self.accept()
+
+    def reject(self) -> None:
+        # Closing the wizard is a skip, not a reason to greet the same person
+        # with the same four pages on every launch.
+        if not self.window.config.get("onboarding_done", False):
+            self.window.config.set("onboarding_done", True)
+        super().reject()
