@@ -1,0 +1,26 @@
+# Local state. None of this belongs in git.
+/config/
+/data/
+/assets/voices/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# Secrets that might be dropped in by mistake
+.env
+.env.*
+*.pem
+*.key

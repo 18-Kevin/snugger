@@ -1,0 +1,224 @@
+"""Settings and secrets.
+
+Settings are readable JSON. Anything sensitive is encrypted with the Windows
+Data Protection API, which ties the ciphertext to this Windows account. The
+plaintext key never touches disk and is never written to a log.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .logging_setup import get_logger
+from .paths import CONFIG_DIR, SECRETS_FILE, SETTINGS_FILE, ensure_dirs
+
+log = get_logger("snugger.config")
+
+DEFAULTS: dict[str, Any] = {
+    "assistant_name": "Snugger",
+    "user_name": "",
+    "city": "",
+    "wake_word": "hey snugger",
+    "wake_enabled": True,
+    "speak_replies": True,
+    "voice": "en_GB-alba-medium",
+    "voice_label": "Alba",
+    "voice_style": "warm",
+    "voice_rate": 1.0,
+    "stt_model": "base.en",
+    "wake_model": "base.en",
+    "llm_model": "gemini-3.5-flash-lite",
+    "email_address": "",
+    "email_host": "imap.gmail.com",
+    "email_port": 993,
+    "email_folder": "INBOX",
+    "smtp_host": "smtp.gmail.com",
+    "smtp_port": 587,
+    "allow_send_email": False,
+    "allow_close_apps": False,
+    "autostart": False,
+    "close_to_tray": True,
+    "onboarding_done": False,
+    "input_device": "",
+    "output_device": "",
+    "theme": "paper",
+    "temperature": 0.6,
+}
+
+_ENV_SECRETS = {
+    "gemini_api_key": "GEMINI_API_KEY",
+    "email_password": "SNUGGER_EMAIL_PASSWORD",
+    "smtp_password": "SNUGGER_SMTP_PASSWORD",
+    "twilio_account_sid": "TWILIO_ACCOUNT_SID",
+    "twilio_auth_token": "TWILIO_AUTH_TOKEN",
+    "twilio_number": "TWILIO_NUMBER",
+    "phone_number": "SNUGGER_PHONE_NUMBER",
+}
+
+_MAGIC = b"SNG1"
+
+
+def _protect(raw: bytes) -> bytes:
+    if sys.platform != "win32":
+        raise RuntimeError("Snugger stores secrets with Windows DPAPI only.")
+    import win32crypt
+
+    return win32crypt.CryptProtectData(
+        raw, "Snugger local secrets", None, None, None, 0
+    )
+
+
+def _unprotect(blob: bytes) -> bytes:
+    import win32crypt
+
+    return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1]
+
+
+class Config:
+    def __init__(
+        self,
+        config_dir: Path | None = None,
+        data_dir: Path | None = None,
+    ) -> None:
+        self.config_dir = Path(config_dir) if config_dir else CONFIG_DIR
+        self.data_dir = Path(data_dir) if data_dir else None
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.settings_path = self.config_dir / SETTINGS_FILE.name
+        self.secrets_path = self.config_dir / SECRETS_FILE.name
+        self._lock = threading.RLock()
+        self._settings: dict[str, Any] = dict(DEFAULTS)
+        self._secrets: dict[str, str] = {}
+        self._load_settings()
+        self._load_secrets()
+
+    # ------------------------------------------------------------------ files
+
+    def _load_settings(self) -> None:
+        if not self.settings_path.exists():
+            return
+        try:
+            loaded = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                self._settings.update(loaded)
+        except Exception as exc:
+            log.warning("Could not read settings (%s); starting fresh.", exc)
+            try:
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                self.settings_path.replace(
+                    self.settings_path.with_suffix(f".broken-{stamp}.json")
+                )
+            except OSError:
+                pass
+
+    def _load_secrets(self) -> None:
+        if not self.secrets_path.exists():
+            return
+        try:
+            blob = self.secrets_path.read_bytes()
+            if not blob.startswith(_MAGIC):
+                raise ValueError("unknown secret file format")
+            raw = _unprotect(blob[len(_MAGIC) :])
+            loaded = json.loads(raw.decode("utf-8"))
+            if isinstance(loaded, dict):
+                self._secrets = {
+                    str(k): str(v) for k, v in loaded.items() if v is not None
+                }
+        except Exception as exc:
+            log.warning("Could not unlock saved secrets: %s", exc)
+
+    def save(self) -> None:
+        with self._lock:
+            ensure_dirs()
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.settings_path.with_suffix(".json.tmp")
+            tmp.write_text(
+                json.dumps(self._settings, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            tmp.replace(self.settings_path)
+
+    def _save_secrets(self) -> None:
+        if not self._secrets:
+            try:
+                self.secrets_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        raw = json.dumps(self._secrets, ensure_ascii=False).encode("utf-8")
+        protected = _protect(raw)
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.secrets_path.with_suffix(".dat.tmp")
+        tmp.write_bytes(_MAGIC + protected)
+        tmp.replace(self.secrets_path)
+
+    # --------------------------------------------------------------- settings
+
+    def get(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            return self._settings.get(key, DEFAULTS.get(key, default))
+
+    def set(self, key: str, value: Any, save: bool = True) -> None:
+        with self._lock:
+            self._settings[key] = value
+        if save:
+            self.save()
+
+    def update(self, values: dict[str, Any], save: bool = True) -> None:
+        with self._lock:
+            self._settings.update(values)
+        if save:
+            self.save()
+
+    def as_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._settings)
+
+    # ---------------------------------------------------------------- secrets
+
+    def secret(self, name: str, default: str = "") -> str:
+        env_name = _ENV_SECRETS.get(name)
+        if env_name:
+            env_value = os.environ.get(env_name, "").strip()
+            if env_value:
+                return env_value
+        with self._lock:
+            return self._secrets.get(name, default)
+
+    def set_secret(self, name: str, value: str) -> None:
+        value = (value or "").strip()
+        with self._lock:
+            if value:
+                self._secrets[name] = value
+            else:
+                self._secrets.pop(name, None)
+            self._save_secrets()
+
+    def clear_secret(self, name: str) -> None:
+        self.set_secret(name, "")
+
+    def has_secret(self, name: str) -> bool:
+        return bool(self.secret(name))
+
+    def masked_secret(self, name: str) -> str:
+        value = self.secret(name)
+        if not value:
+            return ""
+        if len(value) <= 4:
+            return "••••"
+        return "••••••••" + value[-4:]
+
+    def export_redacted(self) -> dict[str, Any]:
+        data = self.as_dict()
+        data["secrets"] = {name: ("set" if self.has_secret(name) else "unset") for name in _ENV_SECRETS}
+        return data
+
+
+def load_config() -> Config:
+    return Config()
