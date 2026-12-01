@@ -88,6 +88,9 @@ class ToolCall:
     id: str
     name: str
     args: dict[str, Any]
+    # Gemini 3 attaches a thought signature to each function-call part. It has
+    # to travel back unchanged on the next turn or the API rejects the call.
+    thought_signature: bytes | None = None
 
 
 @dataclass
@@ -168,6 +171,7 @@ class GeminiAdapter:
                             id=str(getattr(call, "id", "") or f"{call.name}-{index}"),
                             name=str(call.name),
                             args=dict(call.args or {}),
+                            thought_signature=getattr(part, "thought_signature", None),
                         )
                     )
         return LLMResult(
@@ -193,9 +197,14 @@ class GeminiAdapter:
             role = message.get("role")
             if role == "tool":
                 pending_tools.append(
-                    types.Part.from_function_response(
-                        name=str(message.get("name") or "tool"),
-                        response={"result": str(message.get("text") or "")[:14000]},
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id=str(message.get("call_id") or "") or None,
+                            name=str(message.get("name") or "tool"),
+                            response={
+                                "result": str(message.get("text") or "")[:14000]
+                            },
+                        )
                     )
                 )
                 continue
@@ -215,9 +224,11 @@ class GeminiAdapter:
                     parts.append(
                         types.Part(
                             function_call=types.FunctionCall(
+                                id=str(call.get("id") or "") or None,
                                 name=str(call.get("name") or ""),
                                 args=dict(call.get("args") or {}),
-                            )
+                            ),
+                            thought_signature=call.get("thought_signature"),
                         )
                     )
                 if parts:

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from shiboken6 import isValid
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -330,6 +331,8 @@ class FilesPage(QWidget):
     # ------------------------------------------------------------------ scanning
 
     def scan(self, force: bool = True) -> None:
+        if not isValid(self):
+            return
         now = time.monotonic()
         if not force and now - self._last_scan < 30:
             return
@@ -345,10 +348,13 @@ class FilesPage(QWidget):
             items = recent_media("all", 180)
         except Exception as exc:  # pragma: no cover - depends on the file system
             self._scan_lock.release()
-            self.scan_failed.emit(str(exc))
+            if isValid(self):
+                self.scan_failed.emit(str(exc))
             return
         self._scan_lock.release()
-        self.scan_finished.emit(items)
+        # The page can close while the daemon thread is still walking folders.
+        if isValid(self):
+            self.scan_finished.emit(items)
 
     def _show_error(self, error: str) -> None:
         self._loading = False

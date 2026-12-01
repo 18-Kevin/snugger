@@ -127,6 +127,7 @@ Things you already know about the person:
                                     "id": call.id,
                                     "name": call.name,
                                     "args": call.args,
+                                    "thought_signature": call.thought_signature,
                                 }
                                 for call in result.calls
                             ],
