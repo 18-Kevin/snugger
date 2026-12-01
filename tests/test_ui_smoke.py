@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +37,13 @@ class UiSmokeTests(unittest.TestCase):
                 due_at=f"{today_key()}T23:59:00",
             )
             store.add_event("Visible on calendar", f"{today_key()}T12:00:00")
+            for index in range(14):
+                store.add_message("user", f"Question number {index}")
+                store.add_message(
+                    "assistant",
+                    "A longer answer that wraps across several lines so the "
+                    "conversation is taller than the window. " * 3,
+                )
             window = MainWindow(config, store, build_registry())
             window.show()
             self.app.processEvents()
@@ -52,6 +60,28 @@ class UiSmokeTests(unittest.TestCase):
             window.refresh("all")
             self.app.processEvents()
             self.assertEqual(window.pages["home"].tasks_card.value.text(), "1")
+
+            window.show_page("chat")
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            chat = window.pages["chat"]
+            bar = chat.scroll.verticalScrollBar()
+            last = chat.messages.itemAt(chat.messages.count() - 1).widget()
+            self.assertIsNotNone(last)
+            self.assertGreater(bar.maximum(), 0)
+            self.assertLessEqual(
+                last.geometry().bottom(), bar.value() + chat.scroll.viewport().height()
+            )
+            # No dead space after the final message: the scroll range should end
+            # at the real content height, not at the layout's inflated minimum.
+            self.assertLessEqual(
+                bar.maximum(),
+                chat.messages_host.sizeHint().height()
+                - chat.scroll.viewport().height()
+                + 2,
+            )
 
             palette = SearchPalette(window)
             self.assertGreater(palette.list.count(), 0)

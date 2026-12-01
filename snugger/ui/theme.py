@@ -40,8 +40,6 @@ _QSS = Template(
     }
     QWidget {
         color: $ink;
-        font-family: "Segoe UI";
-        font-size: 13px;
     }
     QMainWindow, QWidget#Root {
         background: $paper;
@@ -361,6 +359,23 @@ _QSS = Template(
 
 def stylesheet() -> str:
     return _QSS.substitute(PALETTE)
+
+
+def apply_app_font() -> None:
+    """Set the base body font without a global QSS font-size.
+
+    A font-size in the ``QWidget`` rule overrides every QFont passed to
+    ``setFont``, which flattens dialogs and headings to body text. Setting the
+    application font instead leaves those explicit fonts in charge.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return
+    font = QFont(BODY_FAMILY)
+    font.setPixelSize(13)
+    app.setFont(font)
 
 
 def display_font(size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:

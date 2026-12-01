@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -29,6 +29,20 @@ from ..widgets import (
     PillButton,
     TypingIndicator,
 )
+
+
+class ChatMessages(QWidget):
+    """Scroll content whose height follows its wrapped layout hint.
+
+    QVBoxLayout reports a much taller minimum height for word-wrapped labels
+    (it measures them at their narrowest width). QScrollArea trusts that
+    minimum, so scrolling to the bottom landed in blank space below the last
+    message. The actual size hint is the height the messages really need.
+    """
+
+    def minimumSizeHint(self) -> QSize:
+        hint = self.sizeHint()
+        return QSize(hint.width(), hint.height())
 
 
 class ChatInput(QTextEdit):
@@ -82,11 +96,11 @@ class ChatPage(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.messages_host = QWidget()
+        self.messages_host = ChatMessages()
         self.messages = QVBoxLayout(self.messages_host)
         self.messages.setContentsMargins(34, 8, 34, 16)
         self.messages.setSpacing(2)
-        self.messages.addStretch(1)
+        self.messages.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.scroll.setWidget(self.messages_host)
         outer.addWidget(self.scroll, 1)
 
@@ -162,7 +176,6 @@ class ChatPage(QWidget):
 
     def _load_history(self) -> None:
         clear_layout(self.messages)
-        self.messages.addStretch(1)
         rows = self.window.store.recent_messages(60)
         if not rows:
             self._add_welcome()
@@ -199,11 +212,11 @@ class ChatPage(QWidget):
             chips.addWidget(chip)
         chips.addStretch(1)
         welcome.body.addLayout(chips)
-        self.messages.insertWidget(self.messages.count() - 1, welcome)
+        self.messages.addWidget(welcome)
 
     def _add_bubble(self, role: str, text: str, timestamp: str = "") -> None:
         bubble = ChatBubble(role, text, timestamp)
-        self.messages.insertWidget(self.messages.count() - 1, bubble)
+        self.messages.addWidget(bubble)
 
     def _scroll_bottom(self) -> None:
         QTimer.singleShot(
@@ -307,7 +320,7 @@ class ChatPage(QWidget):
         layout.addWidget(dots)
         layout.addStretch(1)
         self._typing_widget = row
-        self.messages.insertWidget(self.messages.count() - 1, row)
+        self.messages.addWidget(row)
         self._scroll_bottom()
 
     def _hide_typing(self) -> None:

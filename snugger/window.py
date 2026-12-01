@@ -45,7 +45,7 @@ from .ui.pages.mail import MailPage
 from .ui.pages.settings import SettingsPage
 from .ui.pages.tasks import TasksPage
 from .ui.search_palette import SearchPalette
-from .ui.theme import PALETTE, display_font, kicker_font, stylesheet
+from .ui.theme import PALETTE, apply_app_font, display_font, kicker_font, stylesheet
 from .ui.widgets import ConfirmDialog, NavButton, PillButton, Toast
 from .voice import Speaker, VoiceService
 
@@ -96,6 +96,7 @@ class MainWindow(QMainWindow):
         self._speech_state = "idle"
         self._onboarding: Onboarding | None = None
 
+        apply_app_font()
         self.setWindowTitle("Snugger")
         self.setMinimumSize(1080, 700)
         self.resize(1240, 800)
