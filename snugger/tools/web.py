@@ -8,10 +8,9 @@ import requests
 
 from .base import ToolContext, tool
 
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-)
+# Identify the app honestly while staying compatible with sites that only
+# serve ordinary browser-shaped clients.
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snugger/1.0"
 
 WEATHER_CODES = {
     0: "clear",

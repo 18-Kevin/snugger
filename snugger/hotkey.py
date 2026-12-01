@@ -12,8 +12,8 @@ import sys
 from ctypes import wintypes
 from typing import Callable
 
-from PyQt6.QtCore import QAbstractNativeEventFilter, QTimer
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtCore import QAbstractNativeEventFilter, QTimer
+from PySide6.QtWidgets import QApplication
 
 from .logging_setup import get_logger
 

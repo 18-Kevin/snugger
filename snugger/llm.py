@@ -185,7 +185,7 @@ class GeminiAdapter:
         def flush_tools() -> None:
             if pending_tools:
                 contents.append(
-                    types.Content(role="user", parts=list(pending_tools))
+                    types.Content(parts=list(pending_tools), role="user")
                 )
                 pending_tools.clear()
 
@@ -204,7 +204,7 @@ class GeminiAdapter:
                 text = str(message.get("text") or "")
                 if text:
                     contents.append(
-                        types.Content(role="user", parts=[types.Part(text=text)])
+                        types.Content(parts=[types.Part(text=text)], role="user")
                     )
             elif role == "assistant":
                 parts: list[types.Part] = []
@@ -221,7 +221,7 @@ class GeminiAdapter:
                         )
                     )
                 if parts:
-                    contents.append(types.Content(role="model", parts=parts))
+                    contents.append(types.Content(parts=parts, role="model"))
         flush_tools()
         return contents
 

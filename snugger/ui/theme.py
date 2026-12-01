@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from string import Template
 
-from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import QGraphicsDropShadowEffect, QWidget
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import QGraphicsDropShadowEffect, QWidget
 
 PALETTE = {
     "paper": "#F5F0E6",

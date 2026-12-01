@@ -6,8 +6,8 @@ import re
 import threading
 from datetime import datetime
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -45,7 +45,7 @@ def _short_date(value: str | None) -> str:
 
 
 class MailRow(QFrame):
-    clicked = pyqtSignal(int)
+    clicked = Signal(int)
 
     def __init__(self, message: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -107,7 +107,7 @@ class MailRow(QFrame):
 
 
 class MailPage(QWidget):
-    loaded = pyqtSignal(object, str)
+    loaded = Signal(object, str)
 
     def __init__(self, window) -> None:
         super().__init__(window)

@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 
 import psutil
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -213,7 +213,6 @@ class HomePage(QWidget):
 
         if not items:
             empty = QFrame()
-            empty.setStyleSheet("background: transparent;")
             empty_layout = QVBoxLayout(empty)
             empty_layout.setContentsMargins(0, 18, 0, 18)
             empty_layout.setSpacing(4)

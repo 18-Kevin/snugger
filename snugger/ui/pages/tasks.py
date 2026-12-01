@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
@@ -131,9 +131,9 @@ class TaskDialog(QDialog):
 
 
 class TaskRow(QFrame):
-    toggled = pyqtSignal(int, bool)
-    delete_requested = pyqtSignal(int)
-    edit_requested = pyqtSignal(int)
+    toggled = Signal(int, bool)
+    delete_requested = Signal(int)
+    edit_requested = Signal(int)
 
     def __init__(self, task: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
@@ -15,9 +15,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..llm import PROVIDER_LABELS, SECRET_NAMES
 from ..voice.tts import VOICE_CHOICES
 from . import icons
-from .pages.settings import STYLE_NOTES, VOICE_NOTES
+from .pages.settings import KEY_HINTS, STYLE_NOTES, VOICE_NOTES
 from .theme import PALETTE, display_font, kicker_font
 from .widgets import PillButton, ToggleSwitch
 
@@ -227,27 +228,43 @@ class Onboarding(QDialog):
         page, layout = self._page(
             "Step three",
             "Connect the mind.",
-            "Gemini turns your words into actions. The key is sealed with Windows DPAPI "
-            "for this account and never appears in the repo, database or logs. You can "
-            "skip this and add it later in Settings.",
+            "Choose one provider now, or add several later in Settings. The key is "
+            "sealed with Windows DPAPI for this account and never appears in the repo, "
+            "database or logs. You can skip this step and add a provider later.",
         )
-        layout.addWidget(self._field_label("Gemini API key (optional)"))
+        layout.addWidget(self._field_label("Provider"))
+        self.provider = QComboBox()
+        for name in ("gemini", "openai", "anthropic", "openrouter"):
+            self.provider.addItem(PROVIDER_LABELS[name], name)
+        layout.addWidget(self.provider)
+
+        self.key_label = self._field_label("Gemini API key (optional)")
+        layout.addWidget(self.key_label)
         self.api_key = QLineEdit()
         self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.api_key.setPlaceholderText(
-            self.window.config.masked_secret("gemini_api_key")
-            or "Paste a key from aistudio.google.com/apikey"
-        )
         layout.addWidget(self.api_key)
+        self.provider.currentIndexChanged.connect(self._provider_changed)
+        self._provider_changed()
+
         hint = QLabel(
             "No key? Snugger still opens, keeps tasks and calendar entries, and works "
-            "with the microphone. Only the conversation needs Gemini."
+            "with the microphone. Only the conversation needs a provider."
         )
         hint.setObjectName("Tiny")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch(1)
         return page
+
+    def _provider_changed(self) -> None:
+        provider = str(self.provider.currentData() or "gemini")
+        label = PROVIDER_LABELS.get(provider, provider)
+        self.key_label.setText(f"{label} API key (optional)")
+        self.api_key.clear()
+        self.api_key.setPlaceholderText(
+            self.window.config.masked_secret(SECRET_NAMES[provider])
+            or KEY_HINTS.get(provider, "Paste your key")
+        )
 
     def _privacy_page(self) -> QWidget:
         page, layout = self._page(
@@ -377,7 +394,8 @@ class Onboarding(QDialog):
     def _finish(self) -> None:
         key = self.api_key.text().strip()
         if key:
-            self.window.config.set_secret("gemini_api_key", key)
+            provider = str(self.provider.currentData() or "gemini")
+            self.window.config.set_secret(SECRET_NAMES[provider], key)
             self.window.assistant.llm.reset()
         voice_id = str(self.voice.currentData())
         self.window.config.update(

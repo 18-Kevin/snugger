@@ -10,8 +10,8 @@ import os
 import threading
 from datetime import datetime
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
@@ -33,7 +33,7 @@ from ...llm import (
 )
 from ...mailbox import test_connection
 from ...voice.audio import input_devices, output_devices
-from ...voice.tts import STYLE_PRESETS, VOICE_CHOICES
+from ...voice.tts import STYLE_PRESETS, VOICE_CHOICES, piper_available
 from ..theme import PALETTE, display_font, kicker_font
 from ..utils import clear_layout, scroll_page
 from ..widgets import (
@@ -94,7 +94,7 @@ KEY_HINTS = {
 
 
 class SettingsPage(QWidget):
-    mail_tested = pyqtSignal(bool, str)
+    mail_tested = Signal(bool, str)
 
     def __init__(self, window) -> None:
         super().__init__(window)
@@ -340,6 +340,10 @@ class SettingsPage(QWidget):
         preview.clicked.connect(self._preview_voice)
         self.voice_status = QLabel("")
         self.voice_status.setObjectName("Tiny")
+        if not piper_available():
+            self.voice_status.setText(
+                "Piper is not installed. The built-in Windows voice will be used."
+            )
         actions.addWidget(preview)
         actions.addWidget(self.voice_status, 1)
         body.addLayout(actions)
@@ -832,7 +836,9 @@ class SettingsPage(QWidget):
             self.key_status.setStyleSheet(
                 f"color: {PALETTE['sage']}; font-size: 11px;"
             )
-            self.key_status.setText(f"Connected: {order}. Chat and tools are ready.")
+            self.key_status.setText(
+                f"Available: {order}. Chat and tools will try them in order."
+            )
         else:
             self.key_status.setStyleSheet(
                 f"color: {PALETTE['danger']}; font-size: 11px;"

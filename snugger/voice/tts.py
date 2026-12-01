@@ -43,6 +43,29 @@ STYLE_PRESETS = {
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
+_PIPER: bool | None = None
+
+
+class PiperUnavailable(RuntimeError):
+    """Raised when the optional GPL voice engine is not installed."""
+
+
+def piper_available() -> bool:
+    """Report whether the optional Piper engine can be imported.
+
+    Piper is GPL-3.0-or-later. It is deliberately optional so a proprietary
+    friend build can ship without it and fall back to the Windows SAPI voice.
+    """
+    global _PIPER
+    if _PIPER is None:
+        try:
+            from piper import PiperVoice  # noqa: F401
+
+            _PIPER = True
+        except Exception:
+            _PIPER = False
+    return _PIPER
+
 
 def _clean_for_speech(text: str) -> str:
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
@@ -144,6 +167,8 @@ class Speaker:
         self.stop_speaking()
 
     def ensure_voice(self) -> tuple[bool, str]:
+        if not piper_available():
+            return True, "Piper is not installed; the Windows voice will be used."
         try:
             self._load_voice()
             return True, f"Voice {self._voice_id} is ready."
@@ -160,6 +185,12 @@ class Speaker:
             text, blocking = item
             try:
                 self._speak(text)
+            except PiperUnavailable:
+                log.info("Piper is not installed; using the Windows voice")
+                try:
+                    self._speak_sapi(text)
+                except Exception:
+                    log.exception("Windows voice also failed")
             except Exception:
                 log.exception("Piper speech failed; using the Windows voice")
                 try:
@@ -221,11 +252,16 @@ class Speaker:
         with self._lock:
             if self._voice is not None and self._voice_id == voice_id:
                 return self._voice
+            if not piper_available():
+                raise PiperUnavailable("piper-tts is not installed")
             if not model_path.exists() or not config_path.exists():
                 self._download(voice_id)
             if not model_path.exists():
                 raise RuntimeError("voice files are missing after download")
-            from piper import PiperVoice
+            try:
+                from piper import PiperVoice
+            except Exception as exc:
+                raise PiperUnavailable(str(exc)) from exc
 
             if self.on_status:
                 self.on_status(f"Preparing voice {voice_id}")

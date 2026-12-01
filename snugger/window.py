@@ -7,9 +7,9 @@ import re
 import threading
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QDialog,
@@ -57,21 +57,21 @@ PAGES = (
     ("tasks", "Tasks", "tasks"),
     ("mail", "Inbox", "mail"),
     ("calendar", "Calendar", "calendar"),
-    ("files", "Files & media", "folder"),
+    ("files", "Files and media", "folder"),
 )
 
 
 class Bridge(QObject):
-    voice_state = pyqtSignal(str)
-    speech_state = pyqtSignal(str)
-    transcript = pyqtSignal(str)
-    wake = pyqtSignal()
-    voice_error = pyqtSignal(str)
-    status = pyqtSignal(str)
-    notify_message = pyqtSignal(str, str)
-    refresh_requested = pyqtSignal(str)
-    open_page_requested = pyqtSignal(str)
-    confirm_requested = pyqtSignal(str, str, object)
+    voice_state = Signal(str)
+    speech_state = Signal(str)
+    transcript = Signal(str)
+    wake = Signal()
+    voice_error = Signal(str)
+    status = Signal(str)
+    notify_message = Signal(str, str)
+    refresh_requested = Signal(str)
+    open_page_requested = Signal(str)
+    confirm_requested = Signal(str, str, object)
 
 
 class MainWindow(QMainWindow):

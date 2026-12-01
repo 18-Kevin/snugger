@@ -50,7 +50,7 @@ def _set_app_id() -> None:
 
 
 def _already_running_message(instance) -> None:
-    from PyQt6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
     box = QMessageBox()
     box.setIcon(QMessageBox.Icon.Information)
@@ -83,8 +83,8 @@ def main(argv: list[str] | None = None) -> int:
 
     _set_app_id()
 
-    from PyQt6.QtCore import QLockFile
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtCore import QLockFile
+    from PySide6.QtWidgets import QApplication
 
     from snugger.config import Config
     from snugger.paths import LOCK_FILE, PROFILE, ensure_dirs
@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         code = app.exec()
     except Exception as exc:
         log.exception("Snugger stopped unexpectedly")
-        from PyQt6.QtWidgets import QMessageBox
+        from PySide6.QtWidgets import QMessageBox
 
         QMessageBox.critical(
             None,

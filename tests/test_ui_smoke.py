@@ -9,7 +9,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("SNUGGER_NO_HOTKEY", "1")
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from snugger.config import Config  # noqa: E402
 from snugger.store import Store, today_key  # noqa: E402
@@ -17,12 +17,13 @@ from snugger.tools import build_registry  # noqa: E402
 from snugger.ui.onboarding import Onboarding  # noqa: E402
 from snugger.ui.search_palette import SearchPalette  # noqa: E402
 from snugger.window import MainWindow  # noqa: E402
+from tests.qtapp import APP  # noqa: E402
 
 
 class UiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+        cls.app = APP
 
     def test_window_pages_and_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

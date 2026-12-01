@@ -81,12 +81,13 @@ class MediaItem:
 def human_size(size: int) -> str:
     if size < 1024:
         return f"{size} B"
-    value = float(size)
-    for unit in ("KB", "MB", "GB"):
-        value /= 1024
-        if value < 1024 or unit == "GB":
-            return f"{value:.1f} {unit}"
-    return f"{value:.1f} GB"
+    units = ("KB", "MB", "GB", "TB")
+    value = float(size) / 1024.0
+    index = 0
+    while value >= 1024.0 and index < len(units) - 1:
+        value /= 1024.0
+        index += 1
+    return f"{value:.1f} {units[index]}"
 
 
 def kind_for(path: Path) -> str:

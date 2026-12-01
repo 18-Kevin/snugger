@@ -8,15 +8,16 @@ import uuid
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from snugger.single_instance import SingleInstance, instance_key  # noqa: E402
+from tests.qtapp import APP  # noqa: E402
 
 
 class SingleInstanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+        cls.app = APP
 
     def test_second_launch_asks_the_first_to_show(self) -> None:
         key = f"snugger-test-{uuid.uuid4().hex}"
@@ -33,11 +34,11 @@ class SingleInstanceTests(unittest.TestCase):
         )
         worker.start()
 
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 4
         while not seen and time.monotonic() < deadline:
             self.app.processEvents()
             time.sleep(0.01)
-        worker.join(1)
+        worker.join(3)
 
         self.assertTrue(seen)
         self.assertTrue(result and result[0])

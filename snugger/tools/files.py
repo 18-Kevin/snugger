@@ -31,14 +31,6 @@ SKIP_DIRS = {
 }
 
 
-def _human_size(size: int) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} GB"
-
-
 @tool(
     "search_files",
     "Find files by name in Documents, Desktop and Downloads. Returns paths and sizes.",
@@ -90,7 +82,7 @@ def search_files(args: dict, ctx: ToolContext) -> str:
     lines = [f"Found {min(len(found), limit)} file(s):"]
     for _mtime, path in found[:limit]:
         try:
-            size = _human_size(path.stat().st_size)
+            size = human_size(path.stat().st_size)
         except OSError:
             size = "?"
         lines.append(f"• {path}  ({size})")

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
     QAbstractButton,
     QDialog,
     QFrame,
@@ -489,9 +489,9 @@ class Toast(QFrame):
         self.body.setWordWrap(True)
         layout.addWidget(self.title)
         layout.addWidget(self.body)
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self._dismiss)
         self.hide()
 
     def show_message(self, title: str, body: str, milliseconds: int = 4800) -> None:
@@ -501,7 +501,11 @@ class Toast(QFrame):
         self.reposition()
         self.show()
         self.raise_()
-        self._timer.start(milliseconds)
+        self._hide_timer.setInterval(milliseconds)
+        self._hide_timer.start()
+
+    def _dismiss(self) -> None:
+        self.hide()
 
     def reposition(self) -> None:
         parent = self.parentWidget()
@@ -551,7 +555,7 @@ class ConfirmDialog(QDialog):
 
 
 class ActionRow(QFrame):
-    clicked = pyqtSignal()
+    clicked = Signal()
 
     def __init__(
         self,

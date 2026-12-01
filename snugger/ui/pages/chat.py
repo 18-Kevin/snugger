@@ -5,8 +5,8 @@ from __future__ import annotations
 import threading
 from datetime import datetime
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -32,7 +32,7 @@ from ..widgets import (
 
 
 class ChatInput(QTextEdit):
-    send_requested = pyqtSignal()
+    send_requested = Signal()
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
@@ -45,9 +45,9 @@ class ChatInput(QTextEdit):
 
 
 class ChatPage(QWidget):
-    reply_ready = pyqtSignal(str)
-    status_changed = pyqtSignal(str)
-    failed = pyqtSignal(str)
+    reply_ready = Signal(str)
+    status_changed = Signal(str)
+    failed = Signal(str)
 
     def __init__(self, window) -> None:
         super().__init__(window)

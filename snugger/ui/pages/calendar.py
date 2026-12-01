@@ -5,8 +5,8 @@ from __future__ import annotations
 import calendar as pycal
 from datetime import date, datetime, time, timedelta
 
-from PyQt6.QtCore import QDate, QTime, Qt, pyqtSignal
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import QDate, QTime, Qt, Signal
+from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
     QFrame,
@@ -169,7 +169,7 @@ class EventDialog(QDialog):
 
 
 class DayCell(QFrame):
-    clicked = pyqtSignal(object)
+    clicked = Signal(object)
 
     def __init__(
         self,

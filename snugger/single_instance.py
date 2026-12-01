@@ -10,8 +10,8 @@ from __future__ import annotations
 import getpass
 import re
 
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .logging_setup import get_logger
 
@@ -28,12 +28,13 @@ def instance_key(profile: str) -> str:
 
 
 class SingleInstance(QObject):
-    show_requested = pyqtSignal()
+    show_requested = Signal()
 
     def __init__(self, key: str, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.key = key
         self._server: QLocalServer | None = None
+        self._clients: list[QLocalSocket] = []
 
     def listen(self) -> bool:
         """Become the instance that answers later launches."""
@@ -70,6 +71,13 @@ class SingleInstance(QObject):
         return True
 
     def close(self) -> None:
+        for socket in list(self._clients):
+            try:
+                socket.abort()
+            except Exception:
+                pass
+            socket.deleteLater()
+        self._clients.clear()
         if self._server is None:
             return
         self._server.close()
@@ -84,12 +92,29 @@ class SingleInstance(QObject):
             socket = self._server.nextPendingConnection()
             if socket is None:
                 continue
-            socket.readyRead.connect(lambda s=socket: self._read(s))
-            socket.disconnected.connect(socket.deleteLater)
+            # The parent keeps the C++ socket alive even if Python's wrapper
+            # is collected, and direct connections avoid lambdas that would
+            # otherwise hold a stale wrapper after the test or window closes.
+            socket.setParent(self)
+            self._clients.append(socket)
+            socket.readyRead.connect(self._read_ready)
+            socket.disconnected.connect(self._drop_client)
             if socket.bytesAvailable():
-                self._read(socket)
+                self._read_socket(socket)
 
-    def _read(self, socket: QLocalSocket) -> None:
+    def _read_ready(self) -> None:
+        socket = self.sender()
+        if isinstance(socket, QLocalSocket):
+            self._read_socket(socket)
+
+    def _drop_client(self) -> None:
+        socket = self.sender()
+        if isinstance(socket, QLocalSocket):
+            if socket in self._clients:
+                self._clients.remove(socket)
+            socket.deleteLater()
+
+    def _read_socket(self, socket: QLocalSocket) -> None:
         message = bytes(socket.readAll()).strip()
         if message == b"show":
             self.show_requested.emit()

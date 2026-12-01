@@ -7,9 +7,9 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import quote
 
-from PyQt6.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PyQt6.QtGui import QColor
+from PySide6.QtGui import QColor
 
 from ..knownfolders import desktop, documents, downloads, pictures, videos
 from ..localsearch import SearchEngine, SearchHit
@@ -34,9 +34,9 @@ EXECUTABLE_SUFFIXES = {".exe", ".msi", ".bat", ".cmd", ".ps1", ".reg", ".scr", "
 
 
 class SearchInput(QLineEdit):
-    moved = pyqtSignal(int)
-    chosen = pyqtSignal()
-    dismissed = pyqtSignal()
+    moved = Signal(int)
+    chosen = Signal()
+    dismissed = Signal()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
@@ -132,7 +132,7 @@ class NoteDialog(QDialog):
 
 
 class SearchPalette(QDialog):
-    files_changed = pyqtSignal()
+    files_changed = Signal()
 
     def __init__(self, window) -> None:
         super().__init__(window)

@@ -9,9 +9,9 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import quote
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
@@ -165,7 +165,7 @@ class ShareDialog(QDialog):
 
 
 class KindCard(QFrame):
-    clicked = pyqtSignal(str)
+    clicked = Signal(str)
 
     def __init__(self, kind: str, title: str, icon_name: str) -> None:
         super().__init__()
@@ -217,8 +217,8 @@ class KindCard(QFrame):
 
 
 class MediaRow(QFrame):
-    share_requested = pyqtSignal(object)
-    open_requested = pyqtSignal(object)
+    share_requested = Signal(object)
+    open_requested = Signal(object)
 
     def __init__(self, item: MediaItem) -> None:
         super().__init__()
@@ -257,8 +257,8 @@ class MediaRow(QFrame):
 
 
 class FilesPage(QWidget):
-    scan_finished = pyqtSignal(object)
-    scan_failed = pyqtSignal(str)
+    scan_finished = Signal(object)
+    scan_failed = Signal(str)
 
     def __init__(self, window) -> None:
         super().__init__(window)
