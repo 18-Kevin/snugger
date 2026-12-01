@@ -1,21 +1,87 @@
-MIT License
+Snugger Proprietary License
+Version 1.0 — 1 December 2026
 
-Copyright (c) 2026 Kevin
+Copyright (c) 2026 Kevin. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This license governs the Snugger application and every file distributed with
+it, including its source code, object code, user interface, documentation,
+artwork, icons and sounds (together, the "Software"). The Software is licensed,
+not sold. By installing, copying or using the Software you agree to this
+license. If you do not agree, do not use the Software.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Personal use
+
+The copyright holder grants you a worldwide, royalty-free, non-exclusive,
+non-transferable, revocable license to:
+
+  a. install and run the Software on devices that you own or control, for your
+     personal and non-commercial use;
+  b. make a reasonable number of copies for backup and archival purposes; and
+  c. give one unmodified copy of the Software, including this license and the
+     copyright notice, to a friend for that friend's personal and
+     non-commercial use, provided that you receive no payment or other
+     consideration and the friend agrees to this license.
+
+2. No reuse
+
+You may not use the Software, or any part of it, as a template, library,
+component or starting point for another product. Except as expressly allowed in
+section 1, you may not copy, reproduce, modify, adapt, translate, merge,
+publish, distribute, sublicense, sell, rent, lease, lend or create derivative
+works of the Software. You may not incorporate any part of the Software into
+another program or project, whether for yourself or for someone else.
+
+3. No reverse engineering
+
+You may not reverse engineer, decompile, disassemble or attempt to derive the
+source code of the Software, except to the extent that applicable law expressly
+permits and cannot be excluded by contract.
+
+4. Notices
+
+You may not remove, obscure or alter any copyright notice, license notice,
+attribution, trademark or other proprietary marking in the Software.
+
+5. Third-party components
+
+The Software uses third-party components that are distributed under their own
+licenses. Those licenses are listed in NOTICE and continue to apply. Nothing in
+this license limits rights that you have under those third-party licenses.
+Those components are not covered by the restrictions in sections 2 and 3 to the
+extent their own licenses grant you broader rights.
+
+6. No warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE COPYRIGHT
+HOLDER DOES NOT WARRANT THAT THE SOFTWARE WILL BE UNINTERRUPTED, ERROR-FREE,
+SECURE OR SUITABLE FOR ANY PARTICULAR PURPOSE.
+
+7. Limitation of liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE COPYRIGHT HOLDER SHALL NOT BE
+LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR PUNITIVE DAMAGES,
+OR FOR ANY LOSS OF DATA, PROFITS, BUSINESS, GOODWILL OR USE, ARISING OUT OF OR
+RELATING TO THE SOFTWARE OR THIS LICENSE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGES. THE COPYRIGHT HOLDER'S TOTAL LIABILITY UNDER THIS LICENSE SHALL
+NOT EXCEED THE AMOUNT YOU PAID FOR THE SOFTWARE, WHICH IS ZERO.
+
+8. Termination
+
+This license terminates automatically if you breach any of its terms. On
+termination you must stop using the Software and delete every copy you hold,
+except for copies that third-party licenses independently require you to keep.
+Sections 2, 3, 6, 7 and 9 survive termination.
+
+9. Reservation of rights
+
+All rights not expressly granted in this license are reserved by the copyright
+holder. No trademark, service mark, trade name or other brand right is granted.
+You may not use the names "Snugger", the Snugger logo or any confusingly similar
+mark to endorse, promote or identify another product or service.
+
+10. Contact
+
+For permissions beyond this license, contact the copyright holder through
+GitHub: https://github.com/18-Kevin

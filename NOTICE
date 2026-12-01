@@ -1,0 +1,76 @@
+# Third-party notices
+
+Snugger is proprietary software. It depends on open-source components, and
+those components remain under their own licenses. This file is a summary, not a
+substitute for the license text shipped with each package.
+
+Snugger does not include the source of these projects. The installed packages in
+your Python environment are authoritative for versions and license texts.
+
+## Runtime libraries
+
+| Component | License | Use in Snugger |
+| --- | --- | --- |
+| PySide6 / Qt for Python | LGPL-3.0-only (also offered under GPL and commercial terms) | Desktop interface. Used unmodified and dynamically linked. |
+| Qt | LGPL-3.0 / GPL-3.0 / commercial | Underlying UI toolkit for PySide6. |
+| google-genai | Apache-2.0 | Gemini adapter. |
+| requests | Apache-2.0 | HTTP calls to model providers and web tools. |
+| beautifulsoup4 | MIT | Reading web pages for short lookups. |
+| ddgs | MIT | Web search fallback. |
+| numpy | BSD-3-Clause and compatible licenses | Audio and numeric work. |
+| sounddevice | MIT | Microphone capture and speaker playback. |
+| faster-whisper | MIT | Local speech recognition. |
+| CTranslate2 | MIT | Inference backend used by faster-whisper. |
+| onnxruntime | MIT | Inference backend used by local voice models. |
+| psutil | BSD-3-Clause | Battery, CPU and memory readings. |
+| pywin32 | PSF-2.0 | Windows integration: SAPI, shortcuts, clipboard. |
+| pycaw | MIT | Windows volume control. |
+| comtypes | MIT | Windows COM helpers. |
+| Pillow | MIT-CMU | Image thumbnails. |
+| PyPDF2 | BSD-3-Clause | Reading PDF text. |
+| python-dateutil | BSD-3-Clause | Date parsing. |
+| python-docx | MIT | Reading Word documents. |
+| openpyxl | MIT | Reading Excel workbooks. |
+| piper-tts | **GPL-3.0-or-later** | Optional, owner-only voice engine. See below. |
+| espeak-ng (through piper) | **GPL-3.0-or-later** | Phonemization used by Piper. |
+
+## Models and voices
+
+Speech models and voice files are downloaded separately and are not committed to
+this repository.
+
+- Whisper model weights: see the model card for the exact model you download.
+- Piper voice files: each voice has its own license and attribution terms. Check
+  the voice's model card before redistributing the voice files. They are not
+  covered by the Snugger license.
+
+## Piper and distribution
+
+Piper is **not** required for Snugger to run. It is an optional, separately
+installed dependency used by the owner's personal build for a warmer offline
+voice. When Piper is not installed, Snugger uses the built-in Windows SAPI voice.
+
+`piper-tts` and its `espeak-ng` dependency are GPL-3.0-or-later. Do not bundle
+them with a proprietary Snugger build unless you are prepared to comply with the
+GPL for that combined distribution, including source and notice obligations.
+The safest friend build uses `requirements.txt` only, which excludes Piper.
+
+## PySide6 / LGPL compliance
+
+PySide6 is used under the LGPL-3.0. If you distribute a bundled application that
+contains PySide6:
+
+- keep PySide6 as a separate, replaceable dynamic library;
+- include the LGPL-3.0 text and this notice;
+- allow the recipient to replace the PySide6/Qt libraries;
+- do not add restrictions that forbid reverse engineering for debugging
+  modifications to the LGPL components.
+
+The license text is available at <https://www.gnu.org/licenses/lgpl-3.0.html>
+and in the PySide6 package. Qt's own licensing information is at
+<https://www.qt.io/licensing>.
+
+## No endorsement
+
+The authors of these projects do not endorse Snugger. All trademarks belong to
+their respective owners.
