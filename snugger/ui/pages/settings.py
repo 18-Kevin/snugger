@@ -25,6 +25,12 @@ from PyQt6.QtWidgets import (
 )
 
 from ... import __version__
+from ...llm import (
+    DEFAULT_BASE_URLS,
+    DEFAULT_MODELS,
+    PROVIDER_LABELS,
+    SECRET_NAMES,
+)
 from ...mailbox import test_connection
 from ...voice.audio import input_devices, output_devices
 from ...voice.tts import STYLE_PRESETS, VOICE_CHOICES
@@ -61,6 +67,31 @@ MODEL_CHOICES = [
     ("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite · backup"),
 ]
 
+PROVIDER_ORDER = ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom")
+MODEL_SETTINGS = {
+    "gemini": "llm_model",
+    "openai": "openai_model",
+    "anthropic": "anthropic_model",
+    "openrouter": "openrouter_model",
+    "ollama": "ollama_model",
+    "custom": "custom_model",
+}
+BASE_SETTINGS = {
+    "openai": "openai_base_url",
+    "anthropic": "anthropic_base_url",
+    "openrouter": "openrouter_base_url",
+    "ollama": "ollama_base_url",
+    "custom": "custom_base_url",
+}
+KEY_HINTS = {
+    "gemini": "Paste a key from aistudio.google.com/apikey",
+    "openai": "Paste a key from platform.openai.com/api-keys",
+    "anthropic": "Paste a key from console.anthropic.com",
+    "openrouter": "Paste a key from openrouter.ai/keys",
+    "ollama": "Optional for a local server",
+    "custom": "Optional if your endpoint needs no key",
+}
+
 
 class SettingsPage(QWidget):
     mail_tested = pyqtSignal(bool, str)
@@ -73,6 +104,7 @@ class SettingsPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll, _content, layout = scroll_page()
+        self.scroll = scroll
         outer.addWidget(scroll)
 
         self.header = PageHeader(
@@ -87,7 +119,8 @@ class SettingsPage(QWidget):
 
         layout.addWidget(self._build_you())
         layout.addWidget(self._build_voice())
-        layout.addWidget(self._build_intelligence())
+        self.intelligence_card = self._build_intelligence()
+        layout.addWidget(self.intelligence_card)
         layout.addWidget(self._build_mail())
         layout.addWidget(self._build_permissions())
         layout.addWidget(self._build_privacy())
@@ -315,59 +348,109 @@ class SettingsPage(QWidget):
     def _build_intelligence(self) -> Card:
         card, body = self._card(
             "Intelligence",
-            "Gemini handles language and tool choices. Your key is encrypted for this Windows account.",
+            "One conversation, several providers. Auto tries whatever you have "
+            "connected, in order. Keys are encrypted for this Windows account.",
         )
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+
+        pref_wrap = QWidget()
+        pref_box = QVBoxLayout(pref_wrap)
+        pref_box.setContentsMargins(0, 0, 0, 0)
+        pref_box.setSpacing(4)
+        pref_box.addWidget(self._label("Preference"))
+        self.provider_pref = QComboBox()
+        self.provider_pref.addItem("Auto · use every connected provider", "auto")
+        for name in PROVIDER_ORDER:
+            self.provider_pref.addItem(PROVIDER_LABELS[name], name)
+        pref_box.addWidget(self.provider_pref)
+        grid.addWidget(pref_wrap, 0, 0)
+
+        edit_wrap = QWidget()
+        edit_box = QVBoxLayout(edit_wrap)
+        edit_box.setContentsMargins(0, 0, 0, 0)
+        edit_box.setSpacing(4)
+        edit_box.addWidget(self._label("Set up a provider"))
+        self.provider_edit = QComboBox()
+        for name in PROVIDER_ORDER:
+            self.provider_edit.addItem(PROVIDER_LABELS[name], name)
+        edit_box.addWidget(self.provider_edit)
+        grid.addWidget(edit_wrap, 0, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        body.addLayout(grid)
+
         key_wrap = QWidget()
         key_box = QVBoxLayout(key_wrap)
         key_box.setContentsMargins(0, 0, 0, 0)
         key_box.setSpacing(4)
-        key_box.addWidget(self._label("Gemini API key"))
+        self.key_label = self._label("API key")
+        key_box.addWidget(self.key_label)
         key_row = QHBoxLayout()
         key_row.setSpacing(8)
         self.api_key = QLineEdit()
         self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.api_key.setPlaceholderText(
-            self.window.config.masked_secret("gemini_api_key")
-            or "Paste a key from aistudio.google.com/apikey"
-        )
         key_row.addWidget(self.api_key, 1)
-        save_key = PillButton("Save key", variant="primary")
-        save_key.clicked.connect(self._save_key)
-        key_row.addWidget(save_key)
-        remove_key = PillButton("Remove", variant="danger")
-        remove_key.clicked.connect(self._remove_key)
-        key_row.addWidget(remove_key)
+        self.save_provider = PillButton("Save provider", "check", "primary")
+        self.save_provider.clicked.connect(self._save_provider)
+        key_row.addWidget(self.save_provider)
+        self.remove_key = PillButton("Remove key", "trash", "danger")
+        self.remove_key.clicked.connect(self._remove_key)
+        key_row.addWidget(self.remove_key)
         key_box.addLayout(key_row)
-        self.key_status = QLabel("")
-        self.key_status.setObjectName("Tiny")
-        key_box.addWidget(self.key_status)
         body.addWidget(key_wrap)
 
+        details = QGridLayout()
+        details.setHorizontalSpacing(12)
+        details.setVerticalSpacing(4)
         model_wrap = QWidget()
         model_box = QVBoxLayout(model_wrap)
         model_box.setContentsMargins(0, 0, 0, 0)
         model_box.setSpacing(4)
         model_box.addWidget(self._label("Model"))
-        self.model = QComboBox()
-        current_model = str(self.window.config.get("llm_model", MODEL_CHOICES[0][0]))
-        for model_id, note in MODEL_CHOICES:
-            self.model.addItem(note, model_id)
-        model_index = self.model.findData(current_model)
-        if model_index < 0:
-            self.model.addItem(current_model, current_model)
-            model_index = self.model.count() - 1
-        self.model.setCurrentIndex(model_index)
-        self.model.currentIndexChanged.connect(self._save_model)
-        model_box.addWidget(self.model)
-        body.addWidget(model_wrap)
+        self.model_field = QLineEdit()
+        model_box.addWidget(self.model_field)
+        details.addWidget(model_wrap, 0, 0)
+
+        base_wrap = QWidget()
+        base_box = QVBoxLayout(base_wrap)
+        base_box.setContentsMargins(0, 0, 0, 0)
+        base_box.setSpacing(4)
+        self.base_label = self._label("Base URL")
+        base_box.addWidget(self.base_label)
+        self.base_url = QLineEdit()
+        base_box.addWidget(self.base_url)
+        details.addWidget(base_wrap, 0, 1)
+        details.setColumnStretch(0, 1)
+        details.setColumnStretch(1, 1)
+        body.addLayout(details)
+
+        self.key_status = QLabel("")
+        self.key_status.setObjectName("Tiny")
+        self.key_status.setWordWrap(True)
+        body.addWidget(self.key_status)
 
         note = QLabel(
-            "Snugger sends the conversation and the tool results it needs to Gemini. "
-            "Mail bodies and file contents only travel when a tool call requires them."
+            "Snugger sends only the conversation and the tool results a request "
+            "needs. Mail bodies and file contents travel only when a tool call "
+            "requires them. Local models stay on this laptop."
         )
         note.setObjectName("Tiny")
         note.setWordWrap(True)
         body.addWidget(note)
+
+        configured = str(self.window.config.get("llm_provider", "auto"))
+        index = self.provider_pref.findData(configured)
+        self.provider_pref.setCurrentIndex(index if index >= 0 else 0)
+        preferred = configured if configured in PROVIDER_ORDER else "gemini"
+        edit_index = self.provider_edit.findData(preferred)
+        self.provider_edit.setCurrentIndex(edit_index if edit_index >= 0 else 0)
+
+        self.provider_pref.currentIndexChanged.connect(self._save_provider_pref)
+        self.provider_edit.currentIndexChanged.connect(self._load_provider_fields)
+        self._load_provider_fields()
         self._refresh_key_status()
         return card
 
@@ -646,50 +729,126 @@ class SettingsPage(QWidget):
         self.window.config.set("allow_send_email", bool(enabled))
         self._flash_saved()
 
-    def _save_key(self) -> None:
-        value = self.api_key.text().strip()
-        if not value:
-            self.key_status.setText("Paste a key first.")
+    def _load_provider_fields(self) -> None:
+        if not hasattr(self, "provider_edit"):
             return
-        self.window.config.set_secret("gemini_api_key", value)
+        provider = str(self.provider_edit.currentData() or "gemini")
+        label = PROVIDER_LABELS.get(provider, provider)
+        self.key_label.setText(
+            f"{label} API key" + (" (optional)" if provider in {"ollama", "custom"} else "")
+        )
+        masked = self.window.config.masked_secret(SECRET_NAMES[provider])
         self.api_key.clear()
-        self.api_key.setPlaceholderText(self.window.config.masked_secret("gemini_api_key"))
+        self.api_key.setPlaceholderText(masked or KEY_HINTS.get(provider, "Paste a key"))
+        default_model = DEFAULT_MODELS.get(provider, "")
+        self.model_field.setText(
+            str(self.window.config.get(MODEL_SETTINGS[provider], default_model))
+        )
+        self.model_field.setPlaceholderText(default_model or "Model name")
+        base = BASE_SETTINGS.get(provider)
+        self.base_label.setVisible(base is not None)
+        self.base_url.setVisible(base is not None)
+        if base:
+            self.base_url.setText(
+                str(
+                    self.window.config.get(
+                        base, DEFAULT_BASE_URLS.get(provider, "")
+                    )
+                )
+            )
+            self.base_url.setPlaceholderText(DEFAULT_BASE_URLS.get(provider, "https://…"))
+        self.remove_key.setEnabled(self.window.config.has_secret(SECRET_NAMES[provider]))
+
+    def _save_provider_pref(self) -> None:
+        if self._loading:
+            return
+        self.window.config.set(
+            "llm_provider", str(self.provider_pref.currentData() or "auto")
+        )
         self.window.assistant.llm.reset()
         self._refresh_key_status()
         self.window.pages["chat"].refresh_connection()
-        self._flash_saved("Key saved")
+        self._flash_saved()
+
+    def _save_provider(self) -> None:
+        provider = str(self.provider_edit.currentData() or "gemini")
+        label = PROVIDER_LABELS.get(provider, provider)
+        model = self.model_field.text().strip() or DEFAULT_MODELS.get(provider, "")
+        base = self.base_url.text().strip() if BASE_SETTINGS.get(provider) else ""
+        key = self.api_key.text().strip()
+        if not model:
+            self.key_status.setText("Add a model name for this provider.")
+            return
+        if provider == "custom" and not base:
+            self.key_status.setText("A custom endpoint needs a base URL.")
+            return
+        if (
+            key == ""
+            and provider in {"gemini", "openai", "anthropic", "openrouter"}
+            and not self.window.config.has_secret(SECRET_NAMES[provider])
+        ):
+            self.key_status.setText(f"Paste a {label} key first.")
+            return
+        if key:
+            self.window.config.set_secret(SECRET_NAMES[provider], key)
+            self.api_key.clear()
+        self.window.config.set(MODEL_SETTINGS[provider], model)
+        if BASE_SETTINGS.get(provider) and base:
+            self.window.config.set(BASE_SETTINGS[provider], base)
+        self.window.assistant.llm.reset()
+        self._load_provider_fields()
+        self._refresh_key_status()
+        self.window.pages["chat"].refresh_connection()
+        self._flash_saved(f"{label} saved")
 
     def _remove_key(self) -> None:
-        if not self.window.config.has_secret("gemini_api_key"):
+        provider = str(self.provider_edit.currentData() or "gemini")
+        label = PROVIDER_LABELS.get(provider, provider)
+        secret_name = SECRET_NAMES[provider]
+        if not self.window.config.has_secret(secret_name):
             return
         dialog = ConfirmDialog(
-            "Remove the Gemini key?",
-            "Chat and tool calling stop until another key is added. Your tasks, "
-            "calendar and mail settings are untouched.",
+            f"Remove the {label} key?",
+            "Snugger will stop using this provider. If it was the only one "
+            "connected, chat and tool calling pause until another key is added. "
+            "Tasks, calendar and mail settings are untouched.",
             self.window,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.window.config.clear_secret("gemini_api_key")
+            self.window.config.clear_secret(secret_name)
             self.window.assistant.llm.reset()
-            self.api_key.setPlaceholderText("Paste a key from aistudio.google.com/apikey")
+            self._load_provider_fields()
             self._refresh_key_status()
             self.window.pages["chat"].refresh_connection()
-            self._flash_saved("Key removed")
+            self._flash_saved(f"{label} key removed")
 
     def _refresh_key_status(self) -> None:
-        if self.window.config.has_secret("gemini_api_key"):
-            self.key_status.setStyleSheet(f"color: {PALETTE['sage']}; font-size: 11px;")
-            self.key_status.setText("A key is saved and encrypted.")
+        try:
+            providers = self.window.assistant.llm.providers()
+        except Exception:
+            providers = []
+        if providers:
+            order = " → ".join(PROVIDER_LABELS.get(name, name) for name in providers)
+            self.key_status.setStyleSheet(
+                f"color: {PALETTE['sage']}; font-size: 11px;"
+            )
+            self.key_status.setText(f"Connected: {order}. Chat and tools are ready.")
         else:
-            self.key_status.setStyleSheet(f"color: {PALETTE['danger']}; font-size: 11px;")
-            self.key_status.setText("No key saved. Chat stays offline until one is added.")
+            self.key_status.setStyleSheet(
+                f"color: {PALETTE['danger']}; font-size: 11px;"
+            )
+            self.key_status.setText(
+                "No AI provider is connected. Add a key above to start chatting."
+            )
+        if hasattr(self, "provider_edit"):
+            provider = str(self.provider_edit.currentData() or "gemini")
+            self.remove_key.setEnabled(
+                self.window.config.has_secret(SECRET_NAMES[provider])
+            )
 
-    def _save_model(self) -> None:
-        if self._loading:
-            return
-        self.window.config.set("llm_model", str(self.model.currentData()))
-        self.window.assistant.llm.reset()
-        self._flash_saved()
+    def focus_providers(self) -> None:
+        self.scroll.ensureWidgetVisible(self.intelligence_card)
+        self.provider_edit.setFocus()
 
     def _save_mail(self, announce: bool) -> None:
         address = self.email_address.text().strip()
@@ -857,6 +1016,13 @@ class SettingsPage(QWidget):
         self.send_toggle.blockSignals(True)
         self.send_toggle.setChecked(bool(self.window.config.get("allow_send_email", False)))
         self.send_toggle.blockSignals(False)
+        self.provider_pref.blockSignals(True)
+        index = self.provider_pref.findData(
+            str(self.window.config.get("llm_provider", "auto"))
+        )
+        self.provider_pref.setCurrentIndex(index if index >= 0 else 0)
+        self.provider_pref.blockSignals(False)
+        self._load_provider_fields()
         self._refresh_key_status()
         self._refresh_activity()
         self._loading = False

@@ -3,17 +3,39 @@
     python app.py                 open the assistant
     python app.py --shortcut      create (or refresh) the Desktop shortcut
     python app.py --no-onboarding skip the welcome wizard this time
+    python app.py --profile friend use a separate config and data folder
+    python app.py --show          wake the copy that is already running
 """
 
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+def _extract_profile(argv: list[str]) -> list[str]:
+    """Read --profile before any snugger module freezes the paths."""
+    rest: list[str] = []
+    index = 0
+    while index < len(argv):
+        item = argv[index]
+        if item == "--profile" and index + 1 < len(argv):
+            os.environ["SNUGGER_PROFILE"] = argv[index + 1]
+            index += 2
+            continue
+        if item.startswith("--profile="):
+            os.environ["SNUGGER_PROFILE"] = item.split("=", 1)[1]
+            index += 1
+            continue
+        rest.append(item)
+        index += 1
+    return rest
 
 
 def _set_app_id() -> None:
@@ -27,20 +49,26 @@ def _set_app_id() -> None:
         pass
 
 
-def _already_running_message() -> None:
-    from PyQt6.QtWidgets import QApplication, QMessageBox
+def _already_running_message(instance) -> None:
+    from PyQt6.QtWidgets import QMessageBox
 
-    app = QApplication.instance() or QApplication(sys.argv)
-    QMessageBox.information(
-        None,
-        "Snugger",
-        "Snugger is already running.\n\nLook for the s icon in the system tray.",
+    box = QMessageBox()
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setWindowTitle("Snugger")
+    box.setText("Snugger is running, but its window did not answer.")
+    box.setInformativeText(
+        "Look for the s icon in the system tray. If it is not there, quit "
+        "Snugger from Task Manager and start it again."
     )
-    app.quit()
+    retry = box.addButton("Try to open it", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is retry:
+        instance.notify_existing(1_200)
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv if argv is None else argv)
+    argv = _extract_profile(list(sys.argv if argv is None else argv))
 
     from snugger.logging_setup import setup_logging
 
@@ -56,10 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     _set_app_id()
 
     from PyQt6.QtCore import QLockFile
-    from PyQt6.QtWidgets import QApplication, QMessageBox
+    from PyQt6.QtWidgets import QApplication
 
     from snugger.config import Config
-    from snugger.paths import LOCK_FILE, ensure_dirs
+    from snugger.paths import LOCK_FILE, PROFILE, ensure_dirs
+    from snugger.single_instance import SingleInstance, instance_key
     from snugger.store import Store
     from snugger.tools import build_registry
     from snugger.ui import icons
@@ -74,24 +103,43 @@ def main(argv: list[str] | None = None) -> int:
     app.setStyle("Fusion")
     icons.ensure_app_icon_loaded()
 
-    lock = QLockFile(str(LOCK_FILE))
-    lock.setStaleLockTime(30_000)
-    if not lock.tryLock(120):
-        _already_running_message()
+    instance = SingleInstance(instance_key(PROFILE), app)
+
+    if "--show" in argv:
+        return 0 if instance.notify_existing(1_200) else 1
+
+    # The normal path for a second launch: ask the first copy to come forward.
+    if instance.notify_existing(450):
         return 0
 
+    lock = QLockFile(str(LOCK_FILE))
+    lock.setStaleLockTime(30_000)
+    if not lock.tryLock(150):
+        if instance.notify_existing(900):
+            return 0
+        # No one answered. The lock is probably left over from a crash.
+        lock.removeStaleLockFile()
+        if not lock.tryLock(150):
+            _already_running_message(instance)
+            return 0
+
     try:
+        if not instance.listen():
+            log.warning("The single-instance channel is unavailable.")
         config = Config()
         if "--no-onboarding" in argv:
             config.set("onboarding_done", True, save=False)
         store = Store()
         registry = build_registry()
         window = MainWindow(config, store, registry)
+        instance.show_requested.connect(window.bring_forward)
         window.show()
         window.begin()
         code = app.exec()
     except Exception as exc:
         log.exception("Snugger stopped unexpectedly")
+        from PyQt6.QtWidgets import QMessageBox
+
         QMessageBox.critical(
             None,
             "Snugger could not start",
@@ -99,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         code = 1
     finally:
+        try:
+            instance.close()
+        except Exception:
+            pass
         try:
             lock.unlock()
         except Exception:

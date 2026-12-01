@@ -1,6 +1,7 @@
 # Local state. None of this belongs in git.
 /config/
 /data/
+/profiles/
 /assets/voices/
 
 # Python

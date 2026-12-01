@@ -11,9 +11,25 @@ from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_DIR.parent
+PROFILES_DIR = PROJECT_ROOT / "profiles"
 
+
+def clean_profile_name(raw: str | None) -> str:
+    """A profile is a folder name, so keep it to safe, predictable characters."""
+    value = "".join(
+        char for char in (raw or "main").strip().lower() if char.isalnum() or char in "-_"
+    )
+    return value or "main"
+
+
+PROFILE = clean_profile_name(os.environ.get("SNUGGER_PROFILE", "main"))
 _HOME = os.environ.get("SNUGGER_HOME")
-_BASE = Path(_HOME).expanduser().resolve() if _HOME else PROJECT_ROOT
+if _HOME:
+    _BASE = Path(_HOME).expanduser().resolve()
+elif PROFILE == "main":
+    _BASE = PROJECT_ROOT
+else:
+    _BASE = PROFILES_DIR / PROFILE
 
 CONFIG_DIR = _BASE / "config"
 DATA_DIR = _BASE / "data"

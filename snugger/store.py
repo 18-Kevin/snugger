@@ -305,6 +305,9 @@ class Store:
             "SELECT * FROM notes ORDER BY updated_at DESC LIMIT ?", (limit,)
         )
 
+    def get_note(self, note_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM notes WHERE id = ?", (note_id,))
+
     def delete_note(self, note_id: int) -> bool:
         with self._lock:
             cur = self._conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))

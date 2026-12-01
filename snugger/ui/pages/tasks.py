@@ -300,6 +300,9 @@ class TasksPage(QWidget):
         self.refresh()
         self.window.refresh("home")
 
+    def open_task(self, task_id: int) -> None:
+        self._edit(int(task_id))
+
     def _edit(self, task_id: int) -> None:
         task = self.window.store.get_task(task_id)
         if not task:

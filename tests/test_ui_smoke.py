@@ -15,6 +15,7 @@ from snugger.config import Config  # noqa: E402
 from snugger.store import Store, today_key  # noqa: E402
 from snugger.tools import build_registry  # noqa: E402
 from snugger.ui.onboarding import Onboarding  # noqa: E402
+from snugger.ui.search_palette import SearchPalette  # noqa: E402
 from snugger.window import MainWindow  # noqa: E402
 
 
@@ -37,9 +38,9 @@ class UiSmokeTests(unittest.TestCase):
             window.show()
             self.app.processEvents()
 
-            self.assertEqual(window.stack.count(), 6)
+            self.assertEqual(window.stack.count(), 7)
             self.assertEqual(set(window.pages), {
-                "home", "chat", "tasks", "mail", "calendar", "settings"
+                "home", "chat", "tasks", "mail", "calendar", "files", "settings"
             })
             for name in window.pages:
                 window.show_page(name)
@@ -49,6 +50,16 @@ class UiSmokeTests(unittest.TestCase):
             window.refresh("all")
             self.app.processEvents()
             self.assertEqual(window.pages["home"].tasks_card.value.text(), "1")
+
+            palette = SearchPalette(window)
+            self.assertGreater(palette.list.count(), 0)
+            palette.input.setText("Visible on home")
+            palette._populate()
+            self.app.processEvents()
+            self.assertGreater(palette.list.count(), 0)
+            palette.close()
+            palette.deleteLater()
+            self.app.processEvents()
 
             onboarding = Onboarding(window)
             self.assertEqual(onboarding.stack.count(), 4)

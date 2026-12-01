@@ -6,10 +6,8 @@ import threading
 from datetime import datetime
 from typing import Any, Callable
 
-from google.genai import types
-
 from .config import Config
-from .llm import GeminiLLM, LLMResult
+from .llm import LLMClient, LLMResult
 from .logging_setup import get_logger
 from .safety import SafetyGate
 from .store import Store
@@ -25,13 +23,13 @@ class Assistant:
         store: Store,
         registry: ToolRegistry,
         gate: SafetyGate,
-        llm: GeminiLLM | None = None,
+        llm: LLMClient | None = None,
     ) -> None:
         self.config = config
         self.store = store
         self.registry = registry
         self.gate = gate
-        self.llm = llm or GeminiLLM(config)
+        self.llm = llm or LLMClient(config)
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ prompt
@@ -57,6 +55,10 @@ How to speak:
 - Do not use emoji unless the person does.
 - Say what you did, not what you are "about to" do after a tool has already run.
 - If you do not know, say so. Never invent system state, mail, weather or tasks.
+- Match the depth to the request: a quick fact stays short; a maths problem shows
+  the steps; a coding task shows the code, the reasoning, and how to test it.
+- You can help with writing, maths, science, planning, code, and everyday computer
+  work. You do not need to send the person to another website for a second opinion.
 
 How to act:
 - Use tools for facts and actions. A tool result is the only proof something happened.
@@ -73,17 +75,20 @@ Things you already know about the person:
 
     # -------------------------------------------------------------- conversation
 
-    def _contents(self, limit: int = 28) -> list[Any]:
+    def _history(self, limit: int = 28) -> list[dict[str, Any]]:
         rows = self.store.recent_messages(limit)
-        contents: list[Any] = []
+        history: list[dict[str, Any]] = []
         for row in rows:
-            role = "model" if row["role"] == "assistant" else "user"
-            text = row["content"].strip()
-            if text:
-                contents.append(
-                    types.Content(role=role, parts=[types.Part(text=text)])
-                )
-        return contents
+            text = str(row["content"] or "").strip()
+            if not text:
+                continue
+            history.append(
+                {
+                    "role": "assistant" if row["role"] == "assistant" else "user",
+                    "text": text,
+                }
+            )
+        return history
 
     def respond(
         self,
@@ -96,7 +101,7 @@ Things you already know about the person:
             return "I didn't catch that."
         with self._lock:
             self.store.add_message("user", text)
-            contents = self._contents()
+            history = self._history()
             system = self.system_prompt()
             declarations = self.registry.declarations()
 
@@ -106,33 +111,40 @@ Things you already know about the person:
                 if on_status and step == 0:
                     on_status("Thinking")
                 result: LLMResult = self.llm.generate(
-                    contents, system, declarations
+                    history, system, declarations
                 )
                 if result.error:
                     self.store.add_message("assistant", result.error)
                     return result.error
 
                 if result.calls:
-                    if result.content is not None:
-                        contents.append(result.content)
+                    history.append(
+                        {
+                            "role": "assistant",
+                            "text": result.text,
+                            "calls": [
+                                {
+                                    "id": call.id,
+                                    "name": call.name,
+                                    "args": call.args,
+                                }
+                                for call in result.calls
+                            ],
+                        }
+                    )
                     for call in result.calls:
-                        name = str(call.get("name") or "")
-                        args = call.get("args") or {}
                         if on_status:
-                            on_status(f"Using {name.replace('_', ' ')}")
+                            on_status(f"Using {call.name.replace('_', ' ')}")
                         tool_result = self.registry.execute(
-                            name, args, ctx, self.gate
+                            call.name, call.args, ctx, self.gate
                         )
-                        contents.append(
-                            types.Content(
-                                role="user",
-                                parts=[
-                                    types.Part.from_function_response(
-                                        name=name,
-                                        response={"result": tool_result[:14000]},
-                                    )
-                                ],
-                            )
+                        history.append(
+                            {
+                                "role": "tool",
+                                "call_id": call.id,
+                                "name": call.name,
+                                "text": tool_result[:14000],
+                            }
                         )
                     continue
 

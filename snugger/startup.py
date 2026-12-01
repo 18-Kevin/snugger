@@ -7,13 +7,13 @@ from pathlib import Path
 
 from .knownfolders import desktop
 from .logging_setup import get_logger
-from .paths import ICON_PATH, PROJECT_ROOT
+from .paths import ICON_PATH, PROFILE, PROJECT_ROOT
 
 log = get_logger("snugger.startup")
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE_NAME = "SnuggerAI"
-SHORTCUT_NAME = "Snugger.lnk"
+VALUE_NAME = "SnuggerAI" if PROFILE == "main" else f"SnuggerAI_{PROFILE}"
+SHORTCUT_NAME = "Snugger.lnk" if PROFILE == "main" else f"Snugger - {PROFILE}.lnk"
 
 
 def _pythonw() -> Path:
@@ -26,7 +26,8 @@ def _pythonw() -> Path:
 
 
 def app_command() -> str:
-    return f'"{_pythonw()}" "{PROJECT_ROOT / "app.py"}"'
+    profile = "" if PROFILE == "main" else f" --profile {PROFILE}"
+    return f'"{_pythonw()}" "{PROJECT_ROOT / "app.py"}"{profile}'
 
 
 def is_autostart_enabled() -> bool:
@@ -79,10 +80,15 @@ def create_desktop_shortcut() -> tuple[bool, str]:
     try:
         shell = win32com.client.Dispatch("WScript.Shell")
         shortcut = shell.CreateShortCut(str(target))
+        profile = "" if PROFILE == "main" else f" --profile {PROFILE}"
         shortcut.TargetPath = str(_pythonw())
-        shortcut.Arguments = f'"{PROJECT_ROOT / "app.py"}"'
+        shortcut.Arguments = f'"{PROJECT_ROOT / "app.py"}"{profile}'
         shortcut.WorkingDirectory = str(PROJECT_ROOT)
-        shortcut.Description = "Snugger, a quiet desktop assistant"
+        shortcut.Description = (
+            "Snugger, a quiet desktop assistant"
+            if PROFILE == "main"
+            else f"Snugger, private profile: {PROFILE}"
+        )
         if ICON_PATH.exists():
             shortcut.IconLocation = str(ICON_PATH)
         shortcut.Save()

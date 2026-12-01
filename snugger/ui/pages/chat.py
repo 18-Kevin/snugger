@@ -66,8 +66,12 @@ class ChatPage(QWidget):
         self.header = PageHeader(
             "Conversation",
             "Talk to Snugger",
-            "Ask in your own words. The microphone is local; the reply uses Gemini.",
+            "Ask in your own words. The microphone is local; answers use the "
+            "provider you choose in Settings.",
         )
+        search = PillButton("Search everything", "search", "ghost")
+        search.clicked.connect(self.window.open_search)
+        self.header.add_action(search)
         new_chat = PillButton("New chat", "refresh", "ghost")
         new_chat.clicked.connect(self.new_chat)
         self.header.add_action(new_chat)
@@ -96,11 +100,17 @@ class ChatPage(QWidget):
         connection_layout = QHBoxLayout(self.connection)
         connection_layout.setContentsMargins(12, 8, 12, 8)
         connection_layout.setSpacing(8)
-        connection_text = QLabel("Gemini is not connected yet. Add a key to start chatting.")
+        connection_text = QLabel(
+            "No AI provider is connected yet. Add a Gemini, ChatGPT, Claude or "
+            "local model key to start chatting."
+        )
         connection_text.setObjectName("Muted")
+        connection_text.setWordWrap(True)
         connection_layout.addWidget(connection_text, 1)
-        connection_button = PillButton("Open settings", variant="quiet")
-        connection_button.clicked.connect(lambda: self.window.show_page("settings"))
+        connection_button = PillButton("Set up providers", variant="quiet")
+        connection_button.clicked.connect(
+            lambda: self.window.open_provider_settings()
+        )
         connection_layout.addWidget(connection_button)
         self.connection.hide()
         composer_layout.addWidget(self.connection)
@@ -121,6 +131,9 @@ class ChatPage(QWidget):
         self.input.send_requested.connect(self.send)
         self.input.textChanged.connect(self._resize_input)
         box_layout.addWidget(self.input, 1)
+        search_button = IconButton("search", "Search everything (Ctrl+K)", 38)
+        search_button.clicked.connect(self.window.open_search)
+        box_layout.addWidget(search_button)
         self.mic_button = IconButton("mic", "Talk to Snugger (Ctrl+Space)", 38)
         self.mic_button.clicked.connect(self.window.listen_now)
         box_layout.addWidget(self.mic_button)
@@ -130,7 +143,10 @@ class ChatPage(QWidget):
         box.body.addLayout(box_layout)
         composer_layout.addWidget(box)
 
-        hint = QLabel("Enter to send  ·  Shift+Enter for a new line  ·  Ctrl+Space to talk")
+        hint = QLabel(
+            "Enter to send  ·  Shift+Enter for a new line  ·  Ctrl+K to search  "
+            "·  Ctrl+Space to talk"
+        )
         hint.setObjectName("Tiny")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         composer_layout.addWidget(hint)
@@ -200,7 +216,7 @@ class ChatPage(QWidget):
     # ------------------------------------------------------------------ send
 
     def refresh_connection(self) -> None:
-        connected = bool(self.window.config.secret("gemini_api_key"))
+        connected = self.window.assistant.llm.has_any_provider()
         self.connection.setVisible(not connected)
         self.send_button.setEnabled(connected and not self._busy)
         self.input.setEnabled(connected and not self._busy)
@@ -213,8 +229,8 @@ class ChatPage(QWidget):
         message = (text if isinstance(text, str) else self.input.toPlainText()).strip()
         if not message:
             return
-        if not self.window.config.secret("gemini_api_key"):
-            self.window.show_page("settings")
+        if not self.window.assistant.llm.has_any_provider():
+            self.window.open_provider_settings()
             return
         if not isinstance(text, str):
             self.input.clear()
@@ -271,7 +287,7 @@ class ChatPage(QWidget):
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        connected = bool(self.window.config.secret("gemini_api_key"))
+        connected = self.window.assistant.llm.has_any_provider()
         self.input.setEnabled(connected and not busy)
         self.send_button.setEnabled(connected and not busy)
         if not busy:

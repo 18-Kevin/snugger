@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
 from ..knownfolders import desktop, documents, downloads
-from ..safety import resolve_read_path, resolve_write_path
+from ..media import human_size, recent_media
+from ..safety import Risk, resolve_read_path, resolve_write_path
 from .base import ToolContext, tool
 
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".log", ".py", ".ini", ".yaml", ".yml"}
 SEARCH_ROOTS = [documents(), desktop(), downloads()]
+EXECUTABLE_SUFFIXES = {".exe", ".msi", ".bat", ".cmd", ".ps1", ".reg", ".scr", ".lnk"}
 SKIP_DIRS = {
     "appdata",
     "node_modules",
@@ -217,3 +222,171 @@ def write_note(args: dict, ctx: ToolContext) -> str:
     ctx.store.add_note(title, body)
     ctx.refresh("notes")
     return f"Saved the note to {path}."
+
+
+def _copy_text(text: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        import win32clipboard
+
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        return True
+    except Exception:
+        return False
+
+
+@tool(
+    "open_file",
+    "Open a photo, video, document or other file in its normal Windows app. "
+    "Programs and scripts ask for permission first.",
+    {
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"],
+    },
+    risk=Risk.SAFE,
+    category="files",
+)
+def open_file(args: dict, ctx: ToolContext) -> str:
+    path = resolve_read_path(str(args.get("path", "")))
+    if not path.exists() or not path.is_file():
+        return f"{path} does not exist."
+    if path.suffix.lower() in EXECUTABLE_SUFFIXES and not ctx.config.get(
+        "allow_open_programs", False
+    ):
+        return (
+            "I did not open that program. You can open it yourself from the Files "
+            "screen or File Explorer."
+        )
+    try:
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    except OSError as exc:
+        return f"Windows could not open {path.name}: {exc}"
+    return f"Opened {path.name}."
+
+
+@tool(
+    "show_in_folder",
+    "Show a file in Windows File Explorer with the file selected.",
+    {
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"],
+    },
+    category="files",
+)
+def show_in_folder(args: dict, ctx: ToolContext) -> str:
+    path = resolve_read_path(str(args.get("path", "")))
+    if not path.exists():
+        return f"{path} does not exist."
+    try:
+        subprocess.Popen(["explorer.exe", f"/select,{path}"])
+    except OSError as exc:
+        return f"File Explorer did not open: {exc}"
+    return f"Showing {path.name} in File Explorer."
+
+
+@tool(
+    "copy_file_path",
+    "Copy a file's full path to the Windows clipboard so it can be pasted into "
+    "a message, email or form.",
+    {
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"],
+    },
+    category="files",
+    action_label="copy a file path to the clipboard",
+)
+def copy_file_path(args: dict, ctx: ToolContext) -> str:
+    path = resolve_read_path(str(args.get("path", "")))
+    if not path.exists():
+        return f"{path} does not exist."
+    if _copy_text(str(path)):
+        return f"Copied the path for {path.name} to the clipboard."
+    return f"The path is {path}."
+
+
+@tool(
+    "prepare_share_copy",
+    "Put a copy of a file in Documents\\Snugger\\Shared, ready to hand to someone "
+    "or attach to a message. Never overwrites an existing copy.",
+    {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string"},
+            "folder": {
+                "type": "string",
+                "description": "Optional subfolder inside the Shared folder.",
+            },
+        },
+        "required": ["path"],
+    },
+    category="files",
+    action_label="make a shareable copy of a file",
+)
+def prepare_share_copy(args: dict, ctx: ToolContext) -> str:
+    source = resolve_read_path(str(args.get("path", "")))
+    if not source.exists() or not source.is_file():
+        return f"{source} does not exist."
+    folder = str(args.get("folder", "")).strip().strip("\\/")
+    if folder:
+        folder = re.sub(r'[<>:"/\\|?*]+', "-", folder)[:60].strip(" .-")
+    target_dir = resolve_write_path(Path("Shared") / folder if folder else "Shared")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / source.name
+    if target.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = target_dir / f"{source.stem} ({stamp}){source.suffix}"
+    try:
+        shutil.copy2(source, target)
+    except OSError as exc:
+        return f"I could not copy that file: {exc}"
+    return (
+        f"Made a shareable copy at {target}. Open the Files screen to show it, "
+        "copy its path, or paste it into a message."
+    )
+
+
+@tool(
+    "recent_media",
+    "List recent photos, videos or documents from Pictures, Videos, Downloads, "
+    "Desktop and Documents.",
+    {
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["photo", "video", "file", "all"],
+                "description": "What to list. Default all.",
+            },
+            "query": {"type": "string", "description": "Words in the file name."},
+            "limit": {"type": "integer"},
+        },
+        "required": [],
+    },
+    category="files",
+)
+def recent_media_tool(args: dict, ctx: ToolContext) -> str:
+    kind = str(args.get("kind", "all")).lower()
+    query = str(args.get("query", "")).strip()
+    limit = max(1, min(40, int(args.get("limit", 12) or 12)))
+    items = recent_media(kind, limit, query)
+    if not items:
+        if query:
+            return f"No {kind} files matching {query!r}."
+        return f"No {kind} files found in the usual folders."
+    lines = [f"Recent {kind} files:"]
+    for item in items:
+        lines.append(
+            f"• {item.name} — {human_size(item.size)}, modified "
+            f"{item.modified_label} — {item.path}"
+        )
+    return "\n".join(lines)
+

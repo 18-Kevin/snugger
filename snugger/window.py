@@ -28,6 +28,7 @@ from . import __version__
 from .assistant import Assistant
 from .config import Config
 from .hotkey import GlobalHotkey
+from .localsearch import SearchEngine
 from .logging_setup import get_logger
 from .safety import SafetyGate
 from .scheduler import Scheduler
@@ -38,10 +39,12 @@ from .ui import icons
 from .ui.onboarding import Onboarding
 from .ui.pages.calendar import CalendarPage
 from .ui.pages.chat import ChatPage
+from .ui.pages.files import FilesPage
 from .ui.pages.home import HomePage
 from .ui.pages.mail import MailPage
 from .ui.pages.settings import SettingsPage
 from .ui.pages.tasks import TasksPage
+from .ui.search_palette import SearchPalette
 from .ui.theme import PALETTE, display_font, kicker_font, stylesheet
 from .ui.widgets import ConfirmDialog, NavButton, PillButton, Toast
 from .voice import Speaker, VoiceService
@@ -54,6 +57,7 @@ PAGES = (
     ("tasks", "Tasks", "tasks"),
     ("mail", "Inbox", "mail"),
     ("calendar", "Calendar", "calendar"),
+    ("files", "Files & media", "folder"),
 )
 
 
@@ -81,6 +85,7 @@ class MainWindow(QMainWindow):
         self.config = config
         self.store = store
         self.registry = registry
+        self.search = SearchEngine(store)
         self.home_anchor = Path.home()
         self.current_page = "home"
         self._quitting = False
@@ -159,6 +164,7 @@ class MainWindow(QMainWindow):
             "tasks": TasksPage(self),
             "mail": MailPage(self),
             "calendar": CalendarPage(self),
+            "files": FilesPage(self),
             "settings": SettingsPage(self),
         }
         for page in self.pages.values():
@@ -200,7 +206,13 @@ class MainWindow(QMainWindow):
         wordmark.addWidget(tag)
         brand.addLayout(wordmark, 1)
         layout.addLayout(brand)
-        layout.addSpacing(22)
+        layout.addSpacing(14)
+
+        search_button = PillButton("Search everything", "search", "ghost")
+        search_button.setToolTip("Search pages, tasks, mail, notes, files and actions (Ctrl+K)")
+        search_button.clicked.connect(self.open_search)
+        layout.addWidget(search_button)
+        layout.addSpacing(8)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
@@ -271,6 +283,11 @@ class MainWindow(QMainWindow):
         talk_action.triggered.connect(self.listen_now)
         menu.addAction(talk_action)
 
+        search_action = QAction("Search everything…", self)
+        search_action.setShortcut(QKeySequence("Ctrl+K"))
+        search_action.triggered.connect(self.open_search)
+        menu.addAction(search_action)
+
         menu.addSeparator()
         self.wake_action = QAction("Listen for “Hey Snugger”", self)
         self.wake_action.setCheckable(True)
@@ -289,6 +306,8 @@ class MainWindow(QMainWindow):
 
     def _setup_hotkey(self) -> None:
         self.hotkey = GlobalHotkey(self.listen_now)
+        self._search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self._search_shortcut.activated.connect(self.open_search)
         if os.environ.get("SNUGGER_NO_HOTKEY") == "1":
             self._shortcut = QShortcut(QKeySequence("Ctrl+Space"), self)
             self._shortcut.activated.connect(self.listen_now)
@@ -415,6 +434,8 @@ class MainWindow(QMainWindow):
                 page.refresh()
             elif name == "calendar":
                 page.refresh()
+            elif name == "files":
+                page.refresh()
             elif name == "home":
                 page.refresh()
         except Exception:
@@ -426,6 +447,19 @@ class MainWindow(QMainWindow):
             return
         self.show_page("chat")
         self.pages["chat"].submit_voice(text)
+
+    def open_search(self) -> None:
+        if getattr(self, "_search_open", False):
+            return
+        self._search_open = True
+        try:
+            SearchPalette(self).exec()
+        finally:
+            self._search_open = False
+
+    def open_provider_settings(self) -> None:
+        self.show_page("settings")
+        QTimer.singleShot(0, self.pages["settings"].focus_providers)
 
     def bring_forward(self) -> None:
         if self.isMinimized():

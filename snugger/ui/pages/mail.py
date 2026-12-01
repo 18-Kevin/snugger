@@ -294,6 +294,9 @@ class MailPage(QWidget):
 
     # ---------------------------------------------------------------- preview
 
+    def open_mail(self, mail_id: int) -> None:
+        self._select(int(mail_id))
+
     def _select(self, mail_id: int) -> None:
         message = self.window.store.get_mail(mail_id)
         if not message:
