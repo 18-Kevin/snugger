@@ -9,6 +9,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("SNUGGER_NO_HOTKEY", "1")
 
+from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from snugger.config import Config  # noqa: E402
@@ -61,6 +62,20 @@ class UiSmokeTests(unittest.TestCase):
             palette.close()
             palette.deleteLater()
             self.app.processEvents()
+
+            opened: list[str] = []
+
+            def close_palette() -> None:
+                dialog = QApplication.activeModalWidget()
+                if dialog is not None:
+                    opened.append(type(dialog).__name__)
+                    dialog.close()
+
+            QTimer.singleShot(50, close_palette)
+            window.open_search()
+            self.app.processEvents()
+            self.assertEqual(opened, ["SearchPalette"])
+            self.assertFalse(window._search_open)
 
             onboarding = Onboarding(window)
             self.assertEqual(onboarding.stack.count(), 4)

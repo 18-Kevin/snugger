@@ -55,7 +55,7 @@ PAGE_ENTRIES = (
     ),
     (
         "files",
-        "Files & media",
+        "Files and media",
         "Photos, videos, documents and sharing",
         "folder",
         "files photos videos pictures media documents share",

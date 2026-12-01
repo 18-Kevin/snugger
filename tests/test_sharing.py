@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from snugger.safety import SafetyError
-from snugger.tools.files import prepare_share_copy
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from snugger.media import MediaItem  # noqa: E402
+from snugger.safety import SafetyError  # noqa: E402
+from snugger.tools.files import prepare_share_copy  # noqa: E402
+from snugger.ui.pages.files import ShareDialog  # noqa: E402
+from tests.qtapp import APP  # noqa: E402
 
 
 class SharingTests(unittest.TestCase):
@@ -46,6 +55,31 @@ class SharingTests(unittest.TestCase):
                 {"path": str(Path.home() / ".ssh" / "id_ed25519")},
                 None,  # type: ignore[arg-type]
             )
+
+
+class ShareDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = APP
+
+    def test_copy_path_puts_the_real_path_on_the_clipboard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "holiday.jpg"
+            path.write_text("photo", encoding="utf-8")
+            item = MediaItem(
+                path=path,
+                kind="photo",
+                size=path.stat().st_size,
+                modified=time.time(),
+            )
+            dialog = ShareDialog(item)
+            dialog._copy_path()
+            self.app.processEvents()
+            self.assertEqual(QApplication.clipboard().text(), str(path))
+            self.assertIn("copied", dialog.status.text().lower())
+            dialog.close()
+            dialog.deleteLater()
+            self.app.processEvents()
 
 
 if __name__ == "__main__":
