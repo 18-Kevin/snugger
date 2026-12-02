@@ -10,8 +10,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: "pip"
@@ -28,3 +28,11 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Build clean release zip
         run: python scripts\package_release.py
+      - name: Upload release zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: snugger-source
+          path: |
+            dist/Snugger-*-source.zip
+            dist/Snugger-*-source.zip.sha256
+          retention-days: 14
