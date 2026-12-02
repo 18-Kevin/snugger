@@ -51,8 +51,8 @@ class SingleInstanceTests(unittest.TestCase):
         instance.close()
 
     def test_key_is_profile_and_user_specific(self) -> None:
-        self.assertIn("friend", instance_key("friend"))
-        self.assertNotEqual(instance_key("friend"), instance_key("main"))
+        self.assertIn("second", instance_key("second"))
+        self.assertNotEqual(instance_key("second"), instance_key("main"))
 
 
 if __name__ == "__main__":

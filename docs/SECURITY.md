@@ -54,6 +54,10 @@ deadline.
 - Sending mail is off by default and still asks for confirmation per message.
 - Closing windows and power actions are off by default and ask first.
 - Opening executables and scripts is off by default.
+- **Strict confirmations** can require a visible yes for every tool call,
+  including reads and small changes.
+- **Allow cloud AI providers** can be switched off; the router then refuses every
+  hosted provider and only permits Ollama or a local custom endpoint.
 - Tool calls and confirmations are written to the local activity log with
   sensitive argument names redacted.
 
@@ -71,6 +75,18 @@ Snugger contacts a service only when the feature needs it:
 There is no Snugger account, telemetry endpoint or analytics SDK. Files are not
 uploaded by the Files screen. A cloud model receives the prompt and the tool
 results needed to answer; a local Ollama model keeps that content on the laptop.
+
+### Public builds
+
+The public release is source plus a `requirements.txt` that excludes Piper. The
+packaging script excludes `config`, `data`, `profiles`, logs, databases,
+downloaded voices and virtual environments, and writes a SHA-256 checksum. Build
+the zip with `python scripts\package_release.py`; do not share a working folder
+that contains secrets or personal data.
+
+No software can be guaranteed completely safe on every machine. The design
+reduces risk through confirmations, path limits, a read-only mail default and a
+cloud kill switch; it does not remove the risks listed below.
 
 ### Local channel
 
@@ -123,7 +139,7 @@ local to the machine and is not exposed on the network.
 - PySide6/Qt is used under the LGPL-3.0. A distributed bundle must keep Qt
   replaceable and include the LGPL notices. See NOTICE.
 - Piper TTS and espeak-ng are GPL-3.0-or-later. They are optional and must not be
-  bundled into a proprietary friend build without GPL compliance. The default
+  bundled into a proprietary public build without GPL compliance. The default
   `requirements.txt` excludes Piper; the owner can install
   `requirements-owner.txt` for personal use.
 - Voice and Whisper model files have their own licenses and are downloaded at

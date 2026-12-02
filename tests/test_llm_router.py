@@ -54,6 +54,23 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(result.provider, "openai")
         self.assertTrue(result.error == "")
 
+    def test_cloud_switch_hides_hosted_providers(self) -> None:
+        self.config.set("cloud_enabled", False)
+        self.client.reset()
+        self.assertEqual(self.client.providers(), [])
+        result = self.client.generate(
+            [{"role": "user", "text": "hello"}],
+            "You are brief.",
+            [],
+        )
+        self.assertIn("Cloud AI is switched off", result.error)
+
+    def test_local_custom_endpoint_works_without_a_key(self) -> None:
+        self.config.set("cloud_enabled", False)
+        self.config.set("custom_base_url", "http://localhost:1234/v1")
+        self.config.set("custom_model", "local-model")
+        self.assertIn("custom", self.client.providers())
+
     def test_a_single_provider_failure_is_reported(self) -> None:
         self.config.set("llm_provider", "gemini")
         self.config.clear_secret("openai_api_key")

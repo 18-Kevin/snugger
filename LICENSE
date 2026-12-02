@@ -1,5 +1,5 @@
 Snugger Proprietary License
-Version 1.0 — 1 December 2026
+Version 1.1 — 2 December 2026
 
 Copyright (c) 2026 Kevin. All rights reserved.
 
@@ -9,18 +9,24 @@ artwork, icons and sounds (together, the "Software"). The Software is licensed,
 not sold. By installing, copying or using the Software you agree to this
 license. If you do not agree, do not use the Software.
 
-1. Personal use
+1. Public personal use
 
-The copyright holder grants you a worldwide, royalty-free, non-exclusive,
-non-transferable, revocable license to:
+The copyright holder grants every individual a worldwide, royalty-free,
+non-exclusive, non-transferable, revocable license to:
 
-  a. install and run the Software on devices that you own or control, for your
-     personal and non-commercial use;
+  a. install and run the Software on devices that the individual owns or
+     controls, for personal and non-commercial use;
+
   b. make a reasonable number of copies for backup and archival purposes; and
-  c. give one unmodified copy of the Software, including this license and the
-     copyright notice, to a friend for that friend's personal and
-     non-commercial use, provided that you receive no payment or other
-     consideration and the friend agrees to this license.
+
+  c. distribute complete, unmodified copies of the Software to any other
+     individual for that person's personal and non-commercial use, provided
+     that the copy includes this license, the copyright notice and the NOTICE
+     file, and that no payment or other consideration is charged for the copy.
+
+This section allows public downloading and passing the Software along. It does
+not allow publishing a modified build, incorporating the Software into another
+product, or charging for the Software or for access to it.
 
 2. No reuse
 
@@ -35,7 +41,9 @@ another program or project, whether for yourself or for someone else.
 
 You may not reverse engineer, decompile, disassemble or attempt to derive the
 source code of the Software, except to the extent that applicable law expressly
-permits and cannot be excluded by contract.
+permits and cannot be excluded by contract, or to the extent a third-party
+license (such as the LGPL for PySide6) independently grants that right for that
+third-party component.
 
 4. Notices
 
@@ -50,7 +58,16 @@ this license limits rights that you have under those third-party licenses.
 Those components are not covered by the restrictions in sections 2 and 3 to the
 extent their own licenses grant you broader rights.
 
-6. No warranty
+6. Safety and privacy are design goals, not a guarantee
+
+Snugger includes permission prompts, path limits, encrypted local secrets and
+other safeguards. No software can be guaranteed completely safe on every
+machine, with every provider, file, account or Windows configuration. You are
+responsible for reviewing confirmations, keeping backups, and deciding which
+providers and files to connect. The Software is not a medical, legal, financial
+or emergency service.
+
+7. No warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -58,7 +75,7 @@ FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE COPYRIGHT
 HOLDER DOES NOT WARRANT THAT THE SOFTWARE WILL BE UNINTERRUPTED, ERROR-FREE,
 SECURE OR SUITABLE FOR ANY PARTICULAR PURPOSE.
 
-7. Limitation of liability
+8. Limitation of liability
 
 TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE COPYRIGHT HOLDER SHALL NOT BE
 LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR PUNITIVE DAMAGES,
@@ -67,21 +84,21 @@ RELATING TO THE SOFTWARE OR THIS LICENSE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGES. THE COPYRIGHT HOLDER'S TOTAL LIABILITY UNDER THIS LICENSE SHALL
 NOT EXCEED THE AMOUNT YOU PAID FOR THE SOFTWARE, WHICH IS ZERO.
 
-8. Termination
+9. Termination
 
 This license terminates automatically if you breach any of its terms. On
 termination you must stop using the Software and delete every copy you hold,
 except for copies that third-party licenses independently require you to keep.
-Sections 2, 3, 6, 7 and 9 survive termination.
+Sections 2, 3, 7, 8 and 10 survive termination.
 
-9. Reservation of rights
+10. Reservation of rights
 
 All rights not expressly granted in this license are reserved by the copyright
 holder. No trademark, service mark, trade name or other brand right is granted.
 You may not use the names "Snugger", the Snugger logo or any confusingly similar
 mark to endorse, promote or identify another product or service.
 
-10. Contact
+11. Contact
 
 For permissions beyond this license, contact the copyright holder through
 GitHub: https://github.com/18-Kevin

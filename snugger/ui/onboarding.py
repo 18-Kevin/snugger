@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -54,7 +55,7 @@ class Onboarding(QDialog):
         self.window = window
         self.setWindowTitle("Welcome to Snugger")
         self.setModal(True)
-        self.setMinimumSize(820, 590)
+        self.setMinimumSize(820, 640)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
 
         shell = QHBoxLayout(self)
@@ -116,7 +117,25 @@ class Onboarding(QDialog):
         self.stack.addWidget(self._voice_page())
         self.stack.addWidget(self._mind_page())
         self.stack.addWidget(self._privacy_page())
-        right_layout.addWidget(self.stack, 1)
+        # The privacy step is taller than a 720p laptop screen. Scrolling keeps
+        # every toggle reachable instead of clipping the last choice.
+        self.stack_scroll = QScrollArea()
+        self.stack_scroll.setWidgetResizable(True)
+        self.stack_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.stack_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.stack_scroll.setWidget(self.stack)
+        self.stack_scroll.verticalScrollBar().setStyleSheet(
+            "QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }"
+            f"QScrollBar::handle:vertical {{ background: {PALETTE['line']}; "
+            "min-height: 30px; border-radius: 4px; }"
+            f"QScrollBar::handle:vertical:hover {{ background: {PALETTE['muted']}; }}"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical "
+            "{ background: transparent; }"
+        )
+        right_layout.addWidget(self.stack_scroll, 1)
 
         footer = QHBoxLayout()
         footer.setSpacing(10)
@@ -181,8 +200,9 @@ class Onboarding(QDialog):
         page, layout = self._page(
             "Step two",
             "Choose a voice.",
-            "Speech is generated here with Piper, not sent to a speech service. The "
-            "first preview downloads a small voice model and takes a moment.",
+            "Speech is generated on this laptop, not sent to a speech service. The "
+            "standard build uses the built-in Windows voice; Piper is an optional "
+            "owner-only extra.",
         )
         layout.addWidget(self._field_label("Character"))
         self.voice = QComboBox()
@@ -316,6 +336,22 @@ class Onboarding(QDialog):
             row_layout.addLayout(text, 1)
             layout.addWidget(row)
 
+        self.cloud = self._toggle(
+            "Allow cloud AI providers",
+            "When on, the text you send can go to Gemini, OpenAI, Claude or "
+            "OpenRouter. When off, Snugger only talks to a local model.",
+            bool(self.window.config.get("cloud_enabled", True)),
+        )
+        layout.addWidget(self.cloud)
+
+        self.strict = self._toggle(
+            "Ask before every tool action",
+            "Strict mode confirms even small changes. Leave it off to be asked only "
+            "before actions that send, delete, close or power something.",
+            str(self.window.config.get("confirm_actions", "sensitive")) == "all",
+        )
+        layout.addWidget(self.strict)
+
         self.autostart = self._toggle(
             "Start Snugger with Windows",
             "Recommended if you want reminders without opening the app first.",
@@ -374,6 +410,7 @@ class Onboarding(QDialog):
 
     def _show_step(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
+        self.stack_scroll.verticalScrollBar().setValue(0)
         for number, mark in enumerate(self.marks):
             mark.set_active(number == index, number < index)
         self.back.setVisible(index > 0)
@@ -408,6 +445,12 @@ class Onboarding(QDialog):
                 "voice_rate": 1.0,
                 "wake_enabled": self._switch_of(self.wake).isChecked(),
                 "speak_replies": self._switch_of(self.speak).isChecked(),
+                "cloud_enabled": self._switch_of(self.cloud).isChecked(),
+                "confirm_actions": (
+                    "all"
+                    if self._switch_of(self.strict).isChecked()
+                    else "sensitive"
+                ),
                 "onboarding_done": True,
             }
         )

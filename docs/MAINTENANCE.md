@@ -27,9 +27,10 @@ Snugger/
   assets/                    app icon; downloaded voices are ignored by git
   config/                    settings and encrypted secrets (ignored by git)
   data/                      database, logs, cache (ignored by git)
-  docs/                      ethics, security and maintenance notes
+  docs/                      install, privacy, providers, ethics, security, maintenance
   profiles/                  per-person config and data (ignored by git)
   scripts/make_assets.py     regenerates the icon set
+  scripts/package_release.py builds the clean public zip and checksum
   tests/                     unit and offscreen UI tests
 ```
 
@@ -43,7 +44,7 @@ py -3 -m venv .venv
 python -m pip install --upgrade pip
 pip install -r requirements-owner.txt   # owner build, includes Piper
 # or
-pip install -r requirements.txt         # friend-safe build, no GPL Piper
+pip install -r requirements.txt         # public build, no GPL Piper
 ```
 
 `requirements-owner.txt` adds `piper-tts`. Without it, Snugger uses the Windows
@@ -54,7 +55,7 @@ without reading NOTICE and `docs/SECURITY.md`.
 
 ```powershell
 python app.py
-python app.py --profile friend
+python app.py --profile second
 python -m compileall -q app.py snugger tests scripts
 $env:QT_QPA_PLATFORM = "offscreen"
 $env:SNUGGER_NO_HOTKEY = "1"
@@ -72,9 +73,9 @@ the feature under test.
    the dictionaries at the top of `snugger/llm.py`.
 2. Implement an adapter with `complete(history, tools, model)` returning
    `LLMResult`.
-3. Add it to `LLMClient._adapter_for` and the provider order.
-4. Update `PROVIDER_ORDER`, `MODEL_SETTINGS` and `BASE_SETTINGS` in
-   `snugger/ui/pages/settings.py` and the provider test list.
+3. Add it to `LLMClient.generate` and the provider order.
+4. Update `PROVIDER_ORDER`, `MODEL_SETTINGS`, `BASE_SETTINGS` and
+   `MODEL_PRESETS` in `snugger/ui/pages/settings.py` and `snugger/llm.py`.
 5. Test both a normal answer and a tool call. Check that a 401/404 produces a
    useful error and that fallback continues to the next provider.
 
@@ -118,8 +119,8 @@ calls `SearchEngine.set_files`.
 ## Profiles and paths
 
 - The owner uses the original `config/` and `data/`.
-- `python app.py --profile friend` uses `profiles/friend/config` and
-  `profiles/friend/data`.
+- `python app.py --profile second` uses `profiles/second/config` and
+  `profiles/second/data`.
 - `SNUGGER_HOME` relocates the writable folders for the current profile.
 - `SNUGGER_PROFILE` is read before `snugger.paths` freezes the paths. Keep the
   `--profile` parsing in `app.py` ahead of every `snugger` import.
@@ -159,12 +160,15 @@ calls `SearchEngine.set_files`.
 7. Test one provider with a real key; test fallback with the preferred provider
    unavailable.
 8. Verify no secret, database, profile or downloaded model is staged for commit.
-9. Update README, NOTICE and `docs/SECURITY.md` for new dependencies or
-   permissions.
-10. For a friend build: use `requirements.txt` (no Piper), keep Qt dynamically
+9. Update README, NOTICE, `docs/PRIVACY.md`, `docs/PROVIDERS.md` and
+   `docs/SECURITY.md` for new dependencies or permissions.
+10. Build the clean public zip with `python scripts\package_release.py`. Confirm
+    the manifest has no `config`, `data`, `profiles`, `.venv`, logs, databases,
+    downloaded voices or live-looking credentials.
+11. For a public build: use `requirements.txt` (no Piper), keep Qt dynamically
     linked, include LICENSE, COPYRIGHT and NOTICE, and test on a clean Windows
     account.
-11. Tag the release and publish only after the checks above.
+12. Tag the release and publish only after the checks above.
 
 ## Versioning
 
@@ -177,7 +181,7 @@ note. UI-only fixes can use a patch bump.
 - PySide6/Qt is LGPL-3.0; a packaged proprietary build must keep Qt replaceable
   and ship the LGPL notices. This is a distribution obligation, not an optional
   courtesy.
-- Piper is GPL-3.0-or-later and is excluded from the friend-safe requirements.
+- Piper is GPL-3.0-or-later and is excluded from the public requirements.
 - Cloud model names change. Keep fallbacks and make the error message point to
   Settings.
 - Mail providers increasingly require app passwords or OAuth. Snugger documents

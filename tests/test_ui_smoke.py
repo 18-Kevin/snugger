@@ -61,6 +61,18 @@ class UiSmokeTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(window.pages["home"].tasks_card.value.text(), "1")
 
+            settings = window.pages["settings"]
+            self.assertEqual(settings.depth.count(), 3)
+            self.assertEqual(settings.confirm_mode.count(), 2)
+            settings.provider_edit.setCurrentIndex(
+                settings.provider_edit.findData("openai")
+            )
+            self.app.processEvents()
+            self.assertGreaterEqual(
+                settings.model_preset.findData("gpt-6.2-astra"), 0
+            )
+            self.assertIn("subscription", settings.provider_note.text().lower())
+
             window.show_page("chat")
             deadline = time.monotonic() + 1
             while time.monotonic() < deadline:

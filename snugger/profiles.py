@@ -1,8 +1,8 @@
 """Separate, private data folders for different people using one install.
 
-The owner keeps the original ``config`` and ``data`` folders. A friend runs
-with ``--profile friend`` and gets ``profiles/friend/config`` and
-``profiles/friend/data`` instead, so nothing is shared by accident.
+The owner keeps the original ``config`` and ``data`` folders. Another person
+runs with ``--profile second`` and gets ``profiles/second/config`` and
+``profiles/second/data`` instead, so nothing is shared by accident.
 """
 
 from __future__ import annotations

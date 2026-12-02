@@ -14,6 +14,7 @@ import os
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 from google import genai
@@ -26,12 +27,14 @@ log = get_logger("snugger.llm")
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_PROVIDER = "auto"
+# Gemini capacity changes during the day. Keep a short list and remember the
+# model that last answered, so a busy model does not cost time on every launch.
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
     "gemini-3.5-flash",
     "gemini-3.7-flash",
-    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
 ]
 
 PROVIDER_LABELS = {
@@ -57,6 +60,45 @@ DEFAULT_BASE_URLS = {
     "anthropic": "https://api.anthropic.com/v1",
     "openrouter": "https://openrouter.ai/api/v1",
     "ollama": "http://localhost:11434/v1",
+    "custom": "",
+}
+
+# A short, curated list for the Settings preset menu. The model field stays
+# editable, and "Fetch models" asks the provider for the authoritative list.
+MODEL_PRESETS = {
+    "gemini": [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash",
+    ],
+    "openai": [
+        "gpt-6.2-astra",
+        "gpt-4.1-mini",
+        "gpt-4.1",
+    ],
+    "anthropic": [
+        "claude-sonnet-4-20250514",
+        "claude-3-5-haiku-latest",
+    ],
+    "openrouter": [
+        "openai/gpt-6.2-astra",
+        "openai/gpt-4.1-mini",
+        "anthropic/claude-sonnet-4",
+    ],
+    "ollama": [
+        "llama3.2",
+        "qwen3",
+        "mistral",
+    ],
+    "custom": [],
+}
+
+PROVIDER_KEY_URLS = {
+    "gemini": "https://aistudio.google.com/apikey",
+    "openai": "https://platform.openai.com/api-keys",
+    "anthropic": "https://console.anthropic.com/settings/keys",
+    "openrouter": "https://openrouter.ai/keys",
+    "ollama": "https://ollama.com/download",
     "custom": "",
 }
 
@@ -498,6 +540,74 @@ def _http_error(provider: str, response: requests.Response) -> str:
     return f"{label} returned {response.status_code}: {detail[:300]}"
 
 
+def fetch_models(
+    provider: str,
+    key: str,
+    base_url: str = "",
+    timeout: int = 20,
+) -> list[str]:
+    """Return the model IDs this key can see, without spending tokens.
+
+    Gemini uses its native model list. Everything else uses the provider's
+    OpenAI-compatible ``/models`` endpoint (Anthropic has its own headers). This
+    is deliberately read-only: it verifies the key and fills the model picker.
+    """
+
+    provider = provider if provider in DEFAULT_MODELS else "custom"
+    if provider == "gemini":
+        if not key:
+            raise LLMError("Paste a Gemini API key first.")
+        client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(timeout=timeout * 1000),
+        )
+        names: list[str] = []
+        for model in client.models.list():
+            name = str(getattr(model, "name", "") or "").removeprefix("models/")
+            if not name:
+                continue
+            actions = getattr(model, "supported_actions", None)
+            if actions and "generateContent" not in actions:
+                continue
+            names.append(name)
+        return sorted(set(names))
+
+    base = (base_url or DEFAULT_BASE_URLS.get(provider, "")).rstrip("/")
+    if not base:
+        raise LLMError("This provider needs a base URL before its models can be listed.")
+    if provider == "anthropic":
+        headers = {
+            "x-api-key": key,
+            "anthropic-version": "2023-06-01",
+        }
+    else:
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+    response = requests.get(f"{base}/models", headers=headers, timeout=timeout)
+    if response.status_code >= 400:
+        raise LLMError(_http_error(provider, response))
+    try:
+        payload = response.json()
+    except Exception as exc:
+        raise LLMError(f"{PROVIDER_LABELS.get(provider, provider)} returned no model list.") from exc
+    rows = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        raise LLMError(f"{PROVIDER_LABELS.get(provider, provider)} returned no model list.")
+    names = []
+    for row in rows:
+        if isinstance(row, dict):
+            name = row.get("id") or row.get("name") or ""
+        else:
+            name = row
+        name = str(name).removeprefix("models/")
+        if name:
+            names.append(name)
+    if not names:
+        raise LLMError(
+            f"{PROVIDER_LABELS.get(provider, provider)} returned an empty model list."
+        )
+    return sorted(set(names))
+
+
 # --------------------------------------------------------------------------- router
 
 
@@ -542,12 +652,21 @@ class LLMClient:
         if provider == "ollama":
             return bool(self._base_url("ollama") and self._model("ollama"))
         if provider == "custom":
-            return bool(
-                self._base_url("custom")
-                and self._model("custom")
-                and self._key("custom")
-            )
+            # Local OpenAI-compatible servers (LM Studio, vLLM) often need no
+            # key. A key is optional and is sent only when one is saved.
+            return bool(self._base_url("custom") and self._model("custom"))
         return bool(self._key(provider) and self._model(provider))
+
+    def _local_endpoint(self, provider: str) -> bool:
+        if provider == "ollama":
+            return True
+        if provider != "custom":
+            return False
+        host = (urlparse(self._base_url("custom")).hostname or "").lower()
+        return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local")
+
+    def cloud_allowed(self) -> bool:
+        return bool(self.config.get("cloud_enabled", True))
 
     def providers(self) -> list[str]:
         chosen = str(self.config.get("llm_provider", DEFAULT_PROVIDER) or "auto").lower()
@@ -557,7 +676,13 @@ class LLMClient:
         for name in ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom"):
             if name not in order:
                 order.append(name)
-        return [name for name in order if self._configured(name)]
+        cloud_ok = self.cloud_allowed()
+        return [
+            name
+            for name in order
+            if self._configured(name)
+            and (cloud_ok or name == "ollama" or self._local_endpoint(name))
+        ]
 
     def has_any_provider(self) -> bool:
         return bool(self.providers())
@@ -598,15 +723,18 @@ class LLMClient:
             return self._gemini
 
     def _models(self) -> list[str]:
-        """Gemini's fallback list. Kept small and predictable for the UI tests."""
+        """Gemini's fallback list, with the last working model first."""
         chosen = str(self.config.get("llm_model", DEFAULT_MODEL)).strip()
+        last_good = str(self.config.get("gemini_last_good_model", "")).strip()
         models: list[str] = []
         preferred = (
             self._preferred
             if self._preferred_provider in (None, "gemini")
             else None
         )
-        for name in ([preferred] if preferred else []) + [chosen] + FALLBACK_MODELS:
+        for name in (
+            [preferred] if preferred else []
+        ) + ([last_good] if last_good else []) + [chosen] + FALLBACK_MODELS:
             if name and name not in models:
                 models.append(name)
         return models
@@ -622,6 +750,17 @@ class LLMClient:
     ) -> LLMResult:
         providers = self.providers()
         if not providers:
+            cloud_configured = any(
+                self._configured(name)
+                for name in ("gemini", "openai", "anthropic", "openrouter")
+            )
+            if cloud_configured and not self.cloud_allowed():
+                return LLMResult(
+                    error=(
+                        "Cloud AI is switched off in Settings → Permissions. Turn it on, "
+                        "or use a local Ollama or custom endpoint."
+                    )
+                )
             return LLMResult(
                 error=(
                     "No AI provider is connected. Open Settings → Intelligence and add "
@@ -675,6 +814,11 @@ class LLMClient:
                 with self._lock:
                     self._preferred = model
                     self._preferred_provider = provider
+                if (
+                    provider == "gemini"
+                    and str(self.config.get("gemini_last_good_model", "")) != model
+                ):
+                    self.config.set("gemini_last_good_model", model)
                 return result
 
         log.warning("All AI providers failed: %s", " | ".join(errors))

@@ -15,6 +15,24 @@ from .tools.base import ToolContext, ToolRegistry
 
 log = get_logger("snugger.assistant")
 
+ANSWER_DEPTH_STYLES = {
+    "concise": (
+        "Concise. Give the answer and the minimum explanation needed. "
+        "Use this only when the person asked for a brief answer."
+    ),
+    "balanced": (
+        "Balanced. Give a complete answer with the main explanation, but "
+        "skip side topics unless they change the recommendation."
+    ),
+    "detailed": (
+        "Detailed. Treat every request as something the person wants to "
+        "understand and act on. Cover the whole question, explain why the "
+        "answer works, include concrete steps or code, and mention the most "
+        "likely mistake or next step. Do not pad, repeat yourself, or stop at "
+        "a one-line summary when the question is broad."
+    ),
+}
+
 
 class Assistant:
     def __init__(
@@ -38,6 +56,10 @@ class Assistant:
         now = datetime.now()
         user = str(self.config.get("user_name", "")).strip() or "the person"
         city = str(self.config.get("city", "")).strip()
+        depth = str(self.config.get("answer_depth", "detailed")).lower()
+        depth_style = ANSWER_DEPTH_STYLES.get(
+            depth, ANSWER_DEPTH_STYLES["detailed"]
+        )
         facts = self.store.recall()
         fact_lines = (
             "\n".join(f"- {row['key']}: {row['value']}" for row in facts[:25])
@@ -50,15 +72,22 @@ You are not a website chatbot. You can actually do things through tools.
 Today is {now.strftime('%A, %B %d, %Y')}. The local time is {now.strftime('%I:%M %p').lstrip('0')}.
 {f'The person is in {city}.' if city else ''}
 
+Answer depth: {depth_style}
+
 How to speak:
-- Plain, warm, direct. Short paragraphs. No corporate filler.
+- Plain, warm, direct. Short paragraphs, but do not confuse "short paragraph" with
+  "short answer". No corporate filler, no repeated disclaimer.
 - Do not use emoji unless the person does.
-- Say what you did, not what you are "about to" do after a tool has already run.
+- Lead with the answer, then explain it. For a how-to or coding question, include
+  the full sequence: what to change, the complete code or command, and how to test it.
+- For a broad question, cover the main options and recommend one instead of asking
+  the person to choose before you have explained anything.
+- Ask a clarifying question only when a missing fact truly blocks a safe answer.
+  Otherwise state your assumption and proceed.
 - If you do not know, say so. Never invent system state, mail, weather or tasks.
-- Match the depth to the request: a quick fact stays short; a maths problem shows
-  the steps; a coding task shows the code, the reasoning, and how to test it.
+- Say what you did, not what you are "about to" do after a tool has already run.
 - You can help with writing, maths, science, planning, code, and everyday computer
-  work. You do not need to send the person to another website for a second opinion.
+  work. Do not send the person to another website just to get a second opinion.
 
 How to act:
 - Use tools for facts and actions. A tool result is the only proof something happened.

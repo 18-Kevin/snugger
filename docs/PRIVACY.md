@@ -1,0 +1,126 @@
+# Privacy
+
+Snugger is designed to keep its state on your laptop. This page explains exactly
+what stays local, what can leave the machine, and how to turn cloud features off.
+
+## The short version
+
+- There is no Snugger account and no telemetry endpoint.
+- Chat history, tasks, events, notes, the local mail cache, activity logs and
+  settings are stored in SQLite and JSON files on your laptop.
+- API keys and mail passwords are encrypted with **Windows DPAPI** for the
+  current Windows account. The plaintext is not written to disk or logs.
+- Microphone audio is processed locally by faster-whisper. It is not sent to a
+  speech service.
+- Files are read locally and shared by making a local copy. Snugger never uploads
+  a file on its own.
+- A cloud AI provider receives the conversation text and the tool results needed
+  for the current answer. You can switch cloud providers off completely.
+- Weather, news, web search and page fetching contact the public internet when
+  you ask for them.
+
+## What is stored, and where
+
+By default the writable folders sit next to `app.py`:
+
+```
+config/settings.json      ordinary settings, no secrets
+config/secrets.dat        DPAPI-encrypted keys and passwords
+data/snugger.db           tasks, events, notes, chat, mail cache, activity log
+data/logs/snugger.log     diagnostics; secrets are redacted
+data/cache/               generated voice audio
+data/models/              local Whisper models
+```
+
+`SNUGGER_HOME` can move `config` and `data` somewhere else. A profile such as
+`--profile second` uses `profiles/second/config` and `profiles/second/data`.
+Profiles are separate files, not a security boundary inside one Windows account.
+Use separate Windows accounts if two people need stronger isolation.
+
+The public release package deliberately excludes `config`, `data`, `profiles`,
+`.venv`, logs, databases and downloaded voice models.
+
+## What leaves the laptop
+
+### Cloud AI providers
+
+When cloud AI is on and you send a message, the selected provider receives:
+
+- your message and the recent conversation needed for context;
+- the system prompt, including your name, city and saved memory facts;
+- the list of tool names and descriptions;
+- the result of any tool the model asks to run, when that result is needed for
+  the next step.
+
+It does **not** receive your API keys for other providers, your mail password, or
+your whole file system. It receives only the text placed in the request. A tool
+result can contain an email body, a document excerpt, a file name or a web page,
+so review what you ask Snugger to read before sending it to a cloud model.
+
+Turn this off in **Settings → Permissions → Allow cloud AI providers**. With it
+off, the router refuses Gemini, OpenAI, Anthropic and OpenRouter. A local Ollama
+server or a local OpenAI-compatible endpoint can still be used. The setting is
+enforced in `snugger/llm.py`, not just displayed in the interface.
+
+### Mail
+
+Mail is fetched over TLS with a read-only IMAP mailbox and `BODY.PEEK`, so
+opening a message in Snugger does not mark it read on the server. The local cache
+is stored in SQLite. Sending is off by default. When enabled, every send still
+shows a confirmation with the recipient and the full text before SMTP is used.
+
+### Web tools
+
+`web_search`, `fetch_page`, `weather` and `news` make ordinary HTTP requests to
+public services. The query or URL is visible to those services. Do not ask
+Snugger to fetch private URLs unless you are comfortable with that request
+leaving the laptop.
+
+### Voice
+
+Speech-to-text runs locally with faster-whisper. The standard build speaks with
+the built-in Windows SAPI voice, which also runs locally. Piper is an optional
+owner-only dependency and is not included in the public requirements file.
+
+## Permissions and confirmations
+
+- **Important actions** (the default) asks before sending mail, deleting,
+  closing windows, power actions, calls and other risky changes.
+- **Every tool action** asks before every tool call, including reads and small
+  changes. Choose this in **Settings → Permissions** or in the first-run wizard.
+- **Deny** is the safe answer. Denying an action leaves the laptop untouched and
+  records the denial in the local activity log.
+- File reads are limited to Documents, Desktop, Downloads, Pictures, Videos,
+  Music and Snugger's data folder. Writes are limited to `Documents\Snugger` and
+  Snugger's data folder. Credential folders and key files are blocked.
+- `send_email` is blocked unless **Allow sending** is on. `close_window` is
+  blocked unless **Allow closing apps** is on.
+
+## Deleting your data
+
+- **Settings → Privacy and activity → Clear chat history** removes stored chat
+  messages.
+- **Clear mail cache** removes downloaded mail; the server copy is untouched.
+- **Open data folder** shows the SQLite database and logs.
+- To remove everything, quit Snugger, delete `config` and `data` (or the profile
+  folders), and remove the app folder. Delete the Desktop shortcut separately.
+- Removing a provider key in Settings clears the encrypted secret for that
+  provider.
+
+## What Snugger does not do
+
+- It does not create an account, phone home, sell data or run advertising.
+- It does not upload files as part of sharing.
+- It does not read browser cookies, password stores, `.env` files or private key
+  files.
+- It does not silently send mail. Sending requires both the setting and a
+  per-message confirmation.
+- It does not claim to be invulnerable. Keep Windows updated, use a separate
+  Windows account for another person, and review confirmations.
+
+## Public builds
+
+If you pass Snugger to someone else, give them the clean release zip, not your
+working folder. The release script excludes secrets, databases, logs, profiles
+and downloaded voices, and writes a SHA-256 checksum next to the zip. See
+[INSTALL.md](INSTALL.md).

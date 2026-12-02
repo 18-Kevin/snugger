@@ -3,7 +3,7 @@
     python app.py                 open the assistant
     python app.py --shortcut      create (or refresh) the Desktop shortcut
     python app.py --no-onboarding skip the welcome wizard this time
-    python app.py --profile friend use a separate config and data folder
+    python app.py --profile second use a separate config and data folder
     python app.py --show          wake the copy that is already running
 """
 

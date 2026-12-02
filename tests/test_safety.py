@@ -103,6 +103,13 @@ class SafetyTests(unittest.TestCase):
         gate = SafetyGate(self.config, self.store)
         self.assertFalse(gate.authorize(_spec("close_app", Risk.ASK), {}).allowed)
 
+    def test_strict_mode_asks_before_safe_actions(self) -> None:
+        self.config.set("confirm_actions", "all")
+        gate = SafetyGate(self.config, self.store, confirmer=lambda _t, _d: False)
+        self.assertFalse(gate.authorize(_spec("read_time"), {}).allowed)
+        gate.set_confirmer(lambda _t, _d: True)
+        self.assertTrue(gate.authorize(_spec("read_time"), {}).allowed)
+
     def test_close_window_is_off_before_asking(self) -> None:
         calls: list[bool] = []
 

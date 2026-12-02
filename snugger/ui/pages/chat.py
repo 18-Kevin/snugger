@@ -218,6 +218,13 @@ class ChatPage(QWidget):
         bubble = ChatBubble(role, text, timestamp)
         self.messages.addWidget(bubble)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # The scroll range is only final after the page becomes visible. Without
+        # this, returning to Chat can leave the newest message just below the
+        # viewport because the old maximum was restored.
+        self._scroll_bottom()
+
     def _scroll_bottom(self) -> None:
         QTimer.singleShot(
             30,

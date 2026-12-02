@@ -1,0 +1,30 @@
+name: tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile
+        run: python -m compileall -q app.py snugger tests scripts
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          SNUGGER_NO_HOTKEY: "1"
+        run: python -m unittest discover -s tests -v
+      - name: Build clean release zip
+        run: python scripts\package_release.py

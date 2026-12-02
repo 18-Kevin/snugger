@@ -54,7 +54,7 @@ def piper_available() -> bool:
     """Report whether the optional Piper engine can be imported.
 
     Piper is GPL-3.0-or-later. It is deliberately optional so a proprietary
-    friend build can ship without it and fall back to the Windows SAPI voice.
+    public build can ship without it and fall back to the Windows SAPI voice.
     """
     global _PIPER
     if _PIPER is None:

@@ -202,13 +202,17 @@ class SafetyGate:
             self._audit(name, args, "blocked", reason)
             return Decision(False, reason)
 
-        if risk == Risk.ASK:
+        strict = str(self.config.get("confirm_actions", "sensitive")).lower() == "all"
+        if risk == Risk.ASK or strict:
             if self.confirmer is None:
                 reason = "This action needs confirmation, but no window is available."
                 self._audit(name, args, "blocked", reason)
                 return Decision(False, reason)
-            title = f"Allow Snugger to {getattr(spec, 'action_label', name.replace('_', ' '))}?"
+            action = getattr(spec, "action_label", name.replace("_", " "))
+            title = f"Allow Snugger to {action}?"
             detail = self._detail(spec, args)
+            if strict and risk != Risk.ASK:
+                detail += "\n\nStrict confirmations are on: you will see this before every tool action."
             try:
                 allowed = bool(self.confirmer(title, detail))
             except Exception as exc:

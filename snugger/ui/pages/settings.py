@@ -28,8 +28,11 @@ from ... import __version__
 from ...llm import (
     DEFAULT_BASE_URLS,
     DEFAULT_MODELS,
+    MODEL_PRESETS,
+    PROVIDER_KEY_URLS,
     PROVIDER_LABELS,
     SECRET_NAMES,
+    fetch_models,
 )
 from ...mailbox import test_connection
 from ...voice.audio import input_devices, output_devices
@@ -59,13 +62,24 @@ STYLE_NOTES = {
     "deep": "Deep · slower, darker",
 }
 
-MODEL_CHOICES = [
-    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite · fastest, recommended"),
-    ("gemini-3.8-flash", "Gemini 3.8 Flash · most capable"),
-    ("gemini-3.5-flash", "Gemini 3.5 Flash"),
-    ("gemini-3.7-flash", "Gemini 3.7 Flash"),
-    ("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite · backup"),
+DEPTH_CHOICES = [
+    ("detailed", "Detailed · complete answers, steps, examples and checks"),
+    ("balanced", "Balanced · complete but skips side topics"),
+    ("concise", "Concise · only the answer and the minimum explanation"),
 ]
+
+PROVIDER_NOTES = {
+    "gemini": "Uses a Google AI Studio key. It is separate from a Gemini app subscription.",
+    "openai": (
+        "A ChatGPT subscription does not include API access. Create a key at "
+        "platform.openai.com/api-keys; API usage is billed separately. "
+        "GPT-6.2 Astra is in the Preset list below."
+    ),
+    "anthropic": "Create a Claude API key in the Anthropic Console. A Claude app plan is separate.",
+    "openrouter": "One OpenRouter key can reach many hosted models, including OpenAI and Anthropic models.",
+    "ollama": "Local models run on this laptop. No key and no cloud request are needed.",
+    "custom": "Any OpenAI-compatible server. Keep the base URL local if you want no cloud traffic.",
+}
 
 PROVIDER_ORDER = ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom")
 MODEL_SETTINGS = {
@@ -95,6 +109,7 @@ KEY_HINTS = {
 
 class SettingsPage(QWidget):
     mail_tested = Signal(bool, str)
+    provider_tested = Signal(bool, str, list)
 
     def __init__(self, window) -> None:
         super().__init__(window)
@@ -132,6 +147,7 @@ class SettingsPage(QWidget):
         self._save_timer.setInterval(1200)
         self._save_timer.timeout.connect(lambda: self.saved.setText(""))
         self.mail_tested.connect(self._on_mail_tested)
+        self.provider_tested.connect(self._on_provider_tested)
         self._loading = False
 
     # ------------------------------------------------------------------ pieces
@@ -386,12 +402,34 @@ class SettingsPage(QWidget):
         grid.setColumnStretch(1, 1)
         body.addLayout(grid)
 
+        depth_wrap = QWidget()
+        depth_box = QVBoxLayout(depth_wrap)
+        depth_box.setContentsMargins(0, 0, 0, 0)
+        depth_box.setSpacing(4)
+        depth_box.addWidget(self._label("Answer depth"))
+        self.depth = QComboBox()
+        for value, label in DEPTH_CHOICES:
+            self.depth.addItem(label, value)
+        index = self.depth.findData(
+            str(self.window.config.get("answer_depth", "detailed"))
+        )
+        self.depth.setCurrentIndex(index if index >= 0 else 0)
+        self.depth.currentIndexChanged.connect(self._save_depth)
+        depth_box.addWidget(self.depth)
+        body.addWidget(depth_wrap)
+
         key_wrap = QWidget()
         key_box = QVBoxLayout(key_wrap)
         key_box.setContentsMargins(0, 0, 0, 0)
         key_box.setSpacing(4)
         self.key_label = self._label("API key")
         key_box.addWidget(self.key_label)
+        self.key_link = QLabel("")
+        self.key_link.setObjectName("Tiny")
+        self.key_link.setOpenExternalLinks(True)
+        self.key_link.setTextFormat(Qt.TextFormat.RichText)
+        self.key_link.setWordWrap(True)
+        key_box.addWidget(self.key_link)
         key_row = QHBoxLayout()
         key_row.setSpacing(8)
         self.api_key = QLineEdit()
@@ -413,6 +451,10 @@ class SettingsPage(QWidget):
         model_box = QVBoxLayout(model_wrap)
         model_box.setContentsMargins(0, 0, 0, 0)
         model_box.setSpacing(4)
+        model_box.addWidget(self._label("Model preset"))
+        self.model_preset = QComboBox()
+        self.model_preset.currentIndexChanged.connect(self._apply_model_preset)
+        model_box.addWidget(self.model_preset)
         model_box.addWidget(self._label("Model"))
         self.model_field = QLineEdit()
         model_box.addWidget(self.model_field)
@@ -431,6 +473,22 @@ class SettingsPage(QWidget):
         details.setColumnStretch(1, 1)
         body.addLayout(details)
 
+        test_row = QHBoxLayout()
+        test_row.setSpacing(8)
+        self.test_provider = PillButton("Test key and fetch models", "refresh", "ghost")
+        self.test_provider.clicked.connect(self._test_provider)
+        self.provider_test_status = QLabel("")
+        self.provider_test_status.setObjectName("Tiny")
+        self.provider_test_status.setWordWrap(True)
+        test_row.addWidget(self.test_provider)
+        test_row.addWidget(self.provider_test_status, 1)
+        body.addLayout(test_row)
+
+        self.provider_note = QLabel("")
+        self.provider_note.setObjectName("Tiny")
+        self.provider_note.setWordWrap(True)
+        body.addWidget(self.provider_note)
+
         self.key_status = QLabel("")
         self.key_status.setObjectName("Tiny")
         self.key_status.setWordWrap(True)
@@ -439,7 +497,8 @@ class SettingsPage(QWidget):
         note = QLabel(
             "Snugger sends only the conversation and the tool results a request "
             "needs. Mail bodies and file contents travel only when a tool call "
-            "requires them. Local models stay on this laptop."
+            "requires them. Local models stay on this laptop. Turn cloud providers "
+            "off in Permissions if you want local-only chat."
         )
         note.setObjectName("Tiny")
         note.setWordWrap(True)
@@ -537,6 +596,35 @@ class SettingsPage(QWidget):
             "Permissions",
             "Snugger asks before actions that change something. These switches remove or add friction.",
         )
+        confirm_wrap = QWidget()
+        confirm_box = QVBoxLayout(confirm_wrap)
+        confirm_box.setContentsMargins(0, 0, 0, 0)
+        confirm_box.setSpacing(4)
+        confirm_box.addWidget(self._label("Action confirmations"))
+        self.confirm_mode = QComboBox()
+        self.confirm_mode.addItem(
+            "Important actions · sending, deleting, closing, power", "sensitive"
+        )
+        self.confirm_mode.addItem(
+            "Every tool action · including reads and small changes", "all"
+        )
+        index = self.confirm_mode.findData(
+            str(self.window.config.get("confirm_actions", "sensitive"))
+        )
+        self.confirm_mode.setCurrentIndex(index if index >= 0 else 0)
+        self.confirm_mode.currentIndexChanged.connect(self._save_permissions)
+        confirm_box.addWidget(self.confirm_mode)
+        body.addWidget(confirm_wrap)
+
+        cloud_row, self.cloud_toggle = self._toggle_row(
+            "Allow cloud AI providers",
+            "When off, Snugger refuses to send conversation text to Gemini, OpenAI, "
+            "Claude or OpenRouter. Local Ollama or a local endpoint still works.",
+            bool(self.window.config.get("cloud_enabled", True)),
+        )
+        self.cloud_toggle.toggled.connect(self._save_permissions)
+        body.addWidget(cloud_row)
+
         close_row, self.close_toggle = self._toggle_row(
             "Allow closing apps",
             "Closing a program can lose unsaved work, so it always asks first. This switch only allows the request to be made.",
@@ -634,8 +722,9 @@ class SettingsPage(QWidget):
         row.addLayout(text, 1)
         body.addLayout(row)
         line = QLabel(
-            "Snugger is a private project. The interface, the voice pipeline and the "
-            "tools run here; Gemini is used only for language and tool selection."
+            "Snugger is a local-first project. The interface, voice pipeline and tools "
+            "run here. The AI provider you choose is used only for language and tool "
+            "selection, and cloud providers can be switched off in Permissions."
         )
         line.setObjectName("Tiny")
         line.setWordWrap(True)
@@ -699,8 +788,13 @@ class SettingsPage(QWidget):
             {
                 "allow_close_apps": self.close_toggle.isChecked(),
                 "close_to_tray": self.tray_toggle.isChecked(),
+                "confirm_actions": str(self.confirm_mode.currentData() or "sensitive"),
+                "cloud_enabled": self.cloud_toggle.isChecked(),
             }
         )
+        self.window.assistant.llm.reset()
+        self.window.pages["chat"].refresh_connection()
+        self._refresh_key_status()
         self._flash_saved()
 
     def _toggle_autostart(self, enabled: bool) -> None:
@@ -744,11 +838,34 @@ class SettingsPage(QWidget):
         masked = self.window.config.masked_secret(SECRET_NAMES[provider])
         self.api_key.clear()
         self.api_key.setPlaceholderText(masked or KEY_HINTS.get(provider, "Paste a key"))
-        default_model = DEFAULT_MODELS.get(provider, "")
-        self.model_field.setText(
-            str(self.window.config.get(MODEL_SETTINGS[provider], default_model))
+        url = PROVIDER_KEY_URLS.get(provider, "")
+        self.key_link.setVisible(bool(url))
+        self.key_link.setText(
+            f'<a href="{url}">Open the {label} key page</a>' if url else ""
         )
+        self.provider_note.setText(PROVIDER_NOTES.get(provider, ""))
+        self.provider_test_status.setText("")
+        self.provider_test_status.setStyleSheet("")
+
+        default_model = DEFAULT_MODELS.get(provider, "")
+        current_model = str(
+            self.window.config.get(MODEL_SETTINGS[provider], default_model)
+        )
+        self.model_field.setText(current_model)
         self.model_field.setPlaceholderText(default_model or "Model name")
+
+        presets = list(MODEL_PRESETS.get(provider, []))
+        if current_model and current_model not in presets:
+            presets.insert(0, current_model)
+        self.model_preset.blockSignals(True)
+        self.model_preset.clear()
+        self.model_preset.addItem("Choose a preset, or type a model below", "")
+        for name in presets:
+            self.model_preset.addItem(name, name)
+        preset_index = self.model_preset.findData(current_model)
+        self.model_preset.setCurrentIndex(preset_index if preset_index >= 0 else 0)
+        self.model_preset.blockSignals(False)
+
         base = BASE_SETTINGS.get(provider)
         self.base_label.setVisible(base is not None)
         self.base_url.setVisible(base is not None)
@@ -773,6 +890,77 @@ class SettingsPage(QWidget):
         self._refresh_key_status()
         self.window.pages["chat"].refresh_connection()
         self._flash_saved()
+
+    def _apply_model_preset(self, _index: int = -1) -> None:
+        if self._loading:
+            return
+        value = str(self.model_preset.currentData() or "")
+        if value:
+            self.model_field.setText(value)
+
+    def _save_depth(self) -> None:
+        if self._loading:
+            return
+        self.window.config.set(
+            "answer_depth", str(self.depth.currentData() or "detailed")
+        )
+        self._flash_saved("Answer depth saved")
+
+    def _test_provider(self) -> None:
+        provider = str(self.provider_edit.currentData() or "gemini")
+        label = PROVIDER_LABELS.get(provider, provider)
+        key = self.api_key.text().strip() or self.window.config.secret(
+            SECRET_NAMES[provider]
+        )
+        base = self.base_url.text().strip() if BASE_SETTINGS.get(provider) else ""
+        if provider in {"gemini", "openai", "anthropic", "openrouter"} and not key:
+            self.provider_test_status.setStyleSheet(
+                f"color: {PALETTE['danger']}; font-size: 11px;"
+            )
+            self.provider_test_status.setText(f"Paste a {label} key first.")
+            return
+        self.provider_test_status.setStyleSheet("")
+        self.provider_test_status.setText(f"Checking {label} and fetching models…")
+        self.test_provider.setEnabled(False)
+
+        def work() -> None:
+            try:
+                models = fetch_models(provider, key, base)
+            except Exception as exc:
+                self.provider_tested.emit(False, str(exc)[:400], [])
+                return
+            self.provider_tested.emit(
+                True, f"Key works. {label} returned {len(models)} models.", models
+            )
+
+        threading.Thread(target=work, name="snugger-provider-test", daemon=True).start()
+
+    def _on_provider_tested(self, ok: bool, message: str, models: list) -> None:
+        self.test_provider.setEnabled(True)
+        self.provider_test_status.setStyleSheet(
+            f"color: {PALETTE['sage'] if ok else PALETTE['danger']}; font-size: 11px;"
+        )
+        self.provider_test_status.setText(message)
+        if not ok or not models:
+            return
+        current = self.model_field.text().strip()
+        existing = {
+            str(self.model_preset.itemData(index) or "")
+            for index in range(self.model_preset.count())
+        }
+        self.model_preset.blockSignals(True)
+        for name in models[:300]:
+            if name not in existing:
+                self.model_preset.addItem(name, name)
+                existing.add(name)
+        if current:
+            index = self.model_preset.findData(current)
+            if index >= 0:
+                self.model_preset.setCurrentIndex(index)
+        elif models:
+            self.model_field.setText(str(models[0]))
+            self.model_preset.setCurrentIndex(self.model_preset.findData(models[0]))
+        self.model_preset.blockSignals(False)
 
     def _save_provider(self) -> None:
         provider = str(self.provider_edit.currentData() or "gemini")
@@ -832,7 +1020,11 @@ class SettingsPage(QWidget):
         except Exception:
             providers = []
         if providers:
-            order = " → ".join(PROVIDER_LABELS.get(name, name) for name in providers)
+            order = " → ".join(
+                PROVIDER_LABELS.get(name, name)
+                + (" (local, if running)" if name == "ollama" else "")
+                for name in providers
+            )
             self.key_status.setStyleSheet(
                 f"color: {PALETTE['sage']}; font-size: 11px;"
             )
@@ -843,9 +1035,15 @@ class SettingsPage(QWidget):
             self.key_status.setStyleSheet(
                 f"color: {PALETTE['danger']}; font-size: 11px;"
             )
-            self.key_status.setText(
-                "No AI provider is connected. Add a key above to start chatting."
-            )
+            if not bool(self.window.config.get("cloud_enabled", True)):
+                self.key_status.setText(
+                    "Cloud AI is switched off. Turn it on in Permissions, or connect "
+                    "a local model."
+                )
+            else:
+                self.key_status.setText(
+                    "No AI provider is connected. Add a key above to start chatting."
+                )
         if hasattr(self, "provider_edit"):
             provider = str(self.provider_edit.currentData() or "gemini")
             self.remove_key.setEnabled(
@@ -1013,6 +1211,21 @@ class SettingsPage(QWidget):
         self.close_toggle.blockSignals(True)
         self.close_toggle.setChecked(bool(self.window.config.get("allow_close_apps", False)))
         self.close_toggle.blockSignals(False)
+        self.cloud_toggle.blockSignals(True)
+        self.cloud_toggle.setChecked(bool(self.window.config.get("cloud_enabled", True)))
+        self.cloud_toggle.blockSignals(False)
+        self.confirm_mode.blockSignals(True)
+        index = self.confirm_mode.findData(
+            str(self.window.config.get("confirm_actions", "sensitive"))
+        )
+        self.confirm_mode.setCurrentIndex(index if index >= 0 else 0)
+        self.confirm_mode.blockSignals(False)
+        self.depth.blockSignals(True)
+        index = self.depth.findData(
+            str(self.window.config.get("answer_depth", "detailed"))
+        )
+        self.depth.setCurrentIndex(index if index >= 0 else 0)
+        self.depth.blockSignals(False)
         self.tray_toggle.blockSignals(True)
         self.tray_toggle.setChecked(bool(self.window.config.get("close_to_tray", True)))
         self.tray_toggle.blockSignals(False)

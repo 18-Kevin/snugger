@@ -38,7 +38,9 @@ service. Important decisions need a human check.
 
 Permissions are visible in Settings, and dangerous actions ask again. Turning on
 "allow sending" does not remove the per-message confirmation. Closing windows
-and power actions behave the same way.
+and power actions behave the same way. Strict mode can require a confirmation for
+every tool call. Cloud providers can be switched off entirely for local-only
+chat, and the switch is enforced by the router rather than only displayed.
 
 ### Sharing is copying, not uploading
 
@@ -46,11 +48,13 @@ The Files screen can copy a path, save a copy, show a file in Explorer or open a
 mail draft with a note. Snugger never uploads a file to a server of its own. If
 you attach a file to a message yourself, the mail provider's terms apply.
 
-### The friend's data belongs to the friend
+### Another person's data belongs to them
 
 Profiles keep each person's config, database, logs and notes in a separate
-folder. The owner should not browse a friend's profile, and a friend should not
-be given the owner's profile by accident.
+folder. The owner should not browse another person's profile, and a public
+download should never include someone else's `config`, `data` or `profiles`
+folder. Profiles are separate files, not a security boundary inside one Windows
+account; use separate Windows accounts for stronger isolation.
 
 ### Accessibility and calm
 

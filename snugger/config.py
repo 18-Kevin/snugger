@@ -36,10 +36,13 @@ DEFAULTS: dict[str, Any] = {
     "wake_model": "base.en",
     "llm_provider": "auto",
     "llm_model": "gemini-3.5-flash-lite",
+    "gemini_last_good_model": "",
     "openai_model": "gpt-4.1-mini",
     "anthropic_model": "claude-sonnet-4-20250514",
     "openrouter_model": "openai/gpt-4.1-mini",
-    "ollama_model": "llama3.2",
+    # Empty until the person explicitly saves a local model. The default base
+    # URL alone should not make an unreachable Ollama server look connected.
+    "ollama_model": "",
     "custom_model": "",
     "openai_base_url": "https://api.openai.com/v1",
     "anthropic_base_url": "https://api.anthropic.com/v1",
@@ -61,6 +64,13 @@ DEFAULTS: dict[str, Any] = {
     "output_device": "",
     "theme": "paper",
     "temperature": 0.6,
+    # detailed | balanced | concise
+    "answer_depth": "detailed",
+    # sensitive | all — "all" asks before every tool call, including reads.
+    "confirm_actions": "sensitive",
+    # When off, Snugger refuses to send anything to a hosted AI provider and
+    # can still work with a local Ollama model.
+    "cloud_enabled": True,
 }
 
 _ENV_SECRETS = {
