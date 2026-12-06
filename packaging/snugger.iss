@@ -24,9 +24,12 @@ OutputDir=..\dist
 OutputBaseFilename=Snugger-{#MyAppVersion}-installer
 SetupIconFile=..\assets\snugger.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=lzma2/ultra64
+Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
+#if Ver >= EncodeVer(7, 0, 0)
+SetupArchitecture=x64
+#endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes

@@ -12,6 +12,7 @@ from PyInstaller.utils.hooks import (
     collect_data_files,
     collect_dynamic_libs,
     collect_submodules,
+    get_package_paths,
 )
 
 ROOT = Path(SPECPATH).parent
@@ -24,6 +25,16 @@ datas += collect_data_files("faster_whisper")
 
 binaries = []
 binaries += collect_dynamic_libs("ctranslate2")
+# Qt's normal hook discovers its own paths by importing QtCore. Explicitly
+# include the platforms used by the GUI and smoke checks even if a build host
+# has an incomplete Windows graphics or system DLL installation.
+_, qt_root = get_package_paths("PySide6")
+qt_platforms = Path(qt_root) / "plugins" / "platforms"
+for name in ("qwindows.dll", "qoffscreen.dll"):
+    platform = qt_platforms / name
+    if not platform.is_file():
+        raise FileNotFoundError(f"Qt platform plugin not found: {platform}")
+    binaries.append((str(platform), "PySide6/plugins/platforms"))
 
 hiddenimports = [
     "pypdf",
@@ -94,6 +105,14 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+# Qt uses the Windows ICU API. Keep system copies out of the distribution.
+a.binaries = [
+    entry for entry in a.binaries
+    if not (
+        Path(entry[1]).parent.name.lower() == "system32"
+        and Path(entry[1]).name.lower().startswith("icu")
+    )
+]
 pyz = PYZ(a.pure)
 
 exe = EXE(

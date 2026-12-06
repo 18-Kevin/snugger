@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -76,14 +78,29 @@ def verify_installer(installer: Path, version: str, workspace: Path, env: dict[s
 
     marker = Path(env["LOCALAPPDATA"]) / "Snugger" / "data" / "preservation-check.txt"
     marker.write_text("keep this user data", encoding="utf-8")
+    database = marker.with_name("snugger.db")
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute(
+            "INSERT INTO notes (title, body, created_at, updated_at) "
+            "VALUES ('Preservation test', 'Keep this note', datetime('now'), datetime('now'))"
+        )
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    original_database = database.read_bytes()
     run(setup, env, timeout=240)
-    if marker.read_text(encoding="utf-8") != "keep this user data":
+    if (
+        marker.read_text(encoding="utf-8") != "keep this user data"
+        or database.read_bytes() != original_database
+    ):
         raise RuntimeError("Reinstallation changed stored user data.")
     uninstallers = sorted(app_dir.glob("unins*.exe"))
     if len(uninstallers) != 1:
         raise RuntimeError("Expected exactly one Snugger uninstaller.")
     run([str(uninstallers[0]), *silent], env, timeout=180)
-    if exe.exists() or marker.read_text(encoding="utf-8") != "keep this user data":
+    if (
+        exe.exists() or marker.read_text(encoding="utf-8") != "keep this user data"
+        or database.read_bytes() != original_database
+    ):
         raise RuntimeError("Silent uninstall did not preserve data and remove the app.")
     print("Verified installation, reinstallation and uninstall with user-data preservation.")
 
@@ -101,6 +118,7 @@ def main() -> int:
         env = dict(os.environ)
         env.pop("SNUGGER_HOME", None)
         env.pop("SNUGGER_PROFILE", None)
+        env.pop("SNUGGER_PORTABLE_ROOT", None)
         env.update(
             LOCALAPPDATA=str(workspace / "local-app-data"),
             QT_QPA_PLATFORM="offscreen", SNUGGER_NO_HOTKEY="1",
@@ -109,6 +127,7 @@ def main() -> int:
         copy = workspace / "portable"
         shutil.copytree(portable.parent, copy)
         verify_executable(copy / portable.name, options.version, workspace, env, portable=True)
+        shutil.rmtree(copy)
         if options.installer:
             verify_installer(options.installer.resolve(), options.version, workspace, env)
     return 0
