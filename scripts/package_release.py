@@ -38,6 +38,7 @@ INCLUDE_FILES = (
     "scripts/make_assets.py",
     "scripts/lock_dependencies.py",
     "scripts/make_sbom.py",
+    "scripts/package_release.py",
     "scripts/build_windows.py",
     "scripts/verify_windows.py",
 )
