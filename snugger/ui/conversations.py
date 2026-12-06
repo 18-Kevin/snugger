@@ -436,11 +436,13 @@ class ConversationPicker(QDialog):
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
+        chat = self.window.pages["chat"]
+        if chat.busy:
+            self.window.notify("One moment", "Finish or stop the current reply before deleting a conversation.")
+            return
         deleted_id = int(conversation["id"])
-        active = self.window.store.active_conversation_id()
-        self.window.store.delete_conversation(deleted_id)
-        if active == deleted_id:
-            self.window.pages["chat"].reload_active()
+        if self.window.store.delete_conversation(deleted_id):
+            chat.conversation_deleted(deleted_id)
         self._refresh()
 
 

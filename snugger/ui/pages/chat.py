@@ -360,13 +360,25 @@ class ChatPage(QWidget):
             )
         self._scroll_bottom()
 
-    def reload_active(self) -> None:
-        if self._busy:
-            return
-        if self._temporary:
+    def conversation_deleted(self, conversation_id: int) -> None:
+        self.window.chat_drafts.pop(conversation_id, None)
+        if not self._temporary and self.conversation_id == conversation_id:
+            self._last_user_message = ""
+            self.status_label.clear()
             self._load_history()
-            return
-        self._load_history()
+            self._restore_draft()
+        self._refresh_header()
+
+    def clear_history(self) -> bool:
+        if self._busy:
+            return False
+        self.window.store.clear_all_conversations()
+        self.window.chat_drafts.clear()
+        self.input.clear()
+        self._clear_attachments()
+        self.conversation_id = self.window.store.active_conversation_id()
+        self.new_chat()
+        return True
 
     def load_ephemeral(self, rows: list[dict]) -> None:
         """Show a temporary conversation again after an interface rebuild."""

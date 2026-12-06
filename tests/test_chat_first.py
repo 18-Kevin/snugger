@@ -112,6 +112,16 @@ class ChatFirstTests(unittest.TestCase):
         self.assertEqual(self.store.get_conversation(project_id)["project_context"], "Use high-school examples.")
         picker.deleteLater()
 
+        self.assertTrue(self.store.delete_conversation(recent_id))
+        self.chat.conversation_deleted(recent_id)
+        self.assertEqual(self.chat.conversation_id, project_id)
+        self.assertEqual(self.chat.input.toPlainText(), "Project draft")
+        self.assertFalse(self.chat._attachments)
+        self.assertNotIn(recent_id, self.window.chat_drafts)
+        self.assertTrue(self.chat.clear_history())
+        self.assertEqual(self.chat.input.toPlainText(), "")
+        self.assertEqual(self.window.chat_drafts, {})
+
     def test_inline_schedule_saves_only_on_button_click(self) -> None:
         self.chat.input.setPlainText("Schedule my mathematics class tomorrow")
         QTest.keyClick(self.chat.input, Qt.Key.Key_Return)

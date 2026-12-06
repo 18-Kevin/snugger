@@ -1955,13 +1955,14 @@ class SettingsPage(QWidget):
     def _clear_chat(self) -> None:
         dialog = ConfirmDialog(
             "Clear all chat history?",
-            "Every stored conversation and message is removed from this laptop. "
+            "Stored conversations, messages and any unsent chat drafts will be cleared. "
             "Tasks, mail, notes and saved facts stay.",
             self.window,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.window.store.clear_all_conversations()
-            self.window.pages["chat"].new_chat()
+            if not self.window.pages["chat"].clear_history():
+                self.window.notify("One moment", "Finish or stop the current reply before clearing chat history.")
+                return
             self.window.store.log_activity("privacy", "cleared chat history", "safe")
             self._refresh_activity()
             self._flash_saved("Chat cleared")
