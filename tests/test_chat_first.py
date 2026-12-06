@@ -134,9 +134,13 @@ class ChatFirstTests(unittest.TestCase):
         self.config.set("network_mode", "cloud", save=False)
         self.chat.input.setPlainText("Research with sources: frog habitats")
         llm = self.window.assistant.llm
-        with patch("ddgs.DDGS") as search, patch("snugger.tools.web._get_page") as fetch, patch.object(
-            llm, "has_any_provider", return_value=False,
-        ), patch.object(llm, "generate") as model:
+        with (
+            patch("ddgs.DDGS") as search,
+            patch("snugger.tools.web._get_page") as fetch,
+            patch("snugger.tools.web._readable_text", return_value="Frogs shelter near ponds."),
+            patch.object(llm, "has_any_provider", return_value=False),
+            patch.object(llm, "generate") as model,
+        ):
             search.return_value.text.return_value = [
                 {
                     "title": "Wetland [species](http://127.0.0.1/private)",
