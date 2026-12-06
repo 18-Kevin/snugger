@@ -11,6 +11,7 @@ import threading
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -19,7 +20,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QSlider,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -32,12 +36,20 @@ from ...llm import (
     PROVIDER_KEY_URLS,
     PROVIDER_LABELS,
     SECRET_NAMES,
+    capability_label,
     fetch_models,
 )
 from ...mailbox import test_connection
+from ...network import MODE_DESCRIPTIONS, MODE_LABELS, MODES, effective_mode
 from ...voice.audio import input_devices, output_devices
 from ...voice.tts import STYLE_PRESETS, VOICE_CHOICES, piper_available
-from ..theme import PALETTE, display_font, kicker_font
+from ..theme import (
+    PALETTE,
+    THEME_LABELS,
+    display_font,
+    kicker_font,
+    normalise_theme,
+)
 from ..utils import clear_layout, scroll_page
 from ..widgets import (
     Card,
@@ -62,10 +74,38 @@ STYLE_NOTES = {
     "deep": "Deep · slower, darker",
 }
 
+WAKE_SENSITIVITY_NOTES = {
+    "high": "High · catches softer speech in a quiet room",
+    "balanced": "Balanced · the everyday default",
+    "strict": "Strict · ignores more background noise",
+}
+
 DEPTH_CHOICES = [
+    ("adaptive", "Adaptive · match the length to the question"),
     ("detailed", "Detailed · complete answers, steps, examples and checks"),
     ("balanced", "Balanced · complete but skips side topics"),
     ("concise", "Concise · only the answer and the minimum explanation"),
+]
+
+TEMPERATURE_CHOICES = [
+    ("0.2", "Precise · 0.2"),
+    ("0.4", "Steady · 0.4"),
+    ("0.6", "Balanced · 0.6"),
+    ("0.8", "Lively · 0.8"),
+    ("1.0", "Creative · 1.0"),
+]
+
+REASONING_CHOICES = [
+    ("auto", "Automatic · let the model decide"),
+    ("none", "Lowest · fastest, least reasoning"),
+    ("low", "Low · a little thinking"),
+    ("medium", "Medium · balanced thinking"),
+    ("high", "High · hardest problems, slower"),
+]
+
+OPENAI_API_CHOICES = [
+    ("chat", "Chat Completions · broadly compatible"),
+    ("responses", "Responses API · recommended for new OpenAI models"),
 ]
 
 PROVIDER_NOTES = {
@@ -107,6 +147,57 @@ KEY_HINTS = {
 }
 
 
+class MemoryDialog(QDialog):
+    """Add or edit one saved fact without touching the rest."""
+
+    def __init__(
+        self,
+        key: str = "",
+        value: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Edit saved fact" if key else "Add saved fact")
+        self.setModal(True)
+        self.resize(560, 360)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(10)
+        heading = QLabel("Edit saved fact" if key else "Add saved fact")
+        heading.setFont(display_font(20))
+        layout.addWidget(heading)
+        hint = QLabel(
+            "Keep the label short. Saved facts are only added to a request when "
+            "their words overlap what you asked."
+        )
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addWidget(QLabel("Label"))
+        self.key = QLineEdit(key)
+        self.key.setPlaceholderText("e.g. coffee order")
+        layout.addWidget(self.key)
+        layout.addWidget(QLabel("Fact"))
+        self.value = QTextEdit()
+        self.value.setAcceptRichText(False)
+        self.value.setPlainText(value)
+        self.value.setPlaceholderText("e.g. Black, one sugar")
+        layout.addWidget(self.value, 1)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = PillButton("Cancel", variant="ghost")
+        save = PillButton("Save", "check", "primary")
+        cancel.clicked.connect(self.reject)
+        save.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+        layout.addLayout(buttons)
+
+    def values(self) -> tuple[str, str]:
+        return self.key.text().strip(), self.value.toPlainText().strip()
+
+
 class SettingsPage(QWidget):
     mail_tested = Signal(bool, str)
     provider_tested = Signal(bool, str, list)
@@ -115,6 +206,7 @@ class SettingsPage(QWidget):
         super().__init__(window)
         self.window = window
         self._loading = True
+        self._search_entries: list[Card] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -132,15 +224,41 @@ class SettingsPage(QWidget):
         self.header.add_action(self.saved)
         layout.addWidget(self.header)
 
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(
+            "Search settings — try “theme”, “voice”, “mail” or “privacy”"
+        )
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(560)
+        self.search.setAccessibleName("Search settings")
+        self.search.textChanged.connect(self._filter_settings)
+        layout.addWidget(self.search)
+        self.no_matches = QLabel(
+            "No setting matches that. Try “theme”, “voice”, “mail”, “privacy” "
+            "or “key”."
+        )
+        self.no_matches.setObjectName("Muted")
+        self.no_matches.setWordWrap(True)
+        self.no_matches.hide()
+        layout.addWidget(self.no_matches)
+
         layout.addWidget(self._build_you())
+        self.appearance_card = self._build_appearance()
+        layout.addWidget(self.appearance_card)
         layout.addWidget(self._build_voice())
         self.intelligence_card = self._build_intelligence()
         layout.addWidget(self.intelligence_card)
         layout.addWidget(self._build_mail())
         layout.addWidget(self._build_permissions())
         layout.addWidget(self._build_privacy())
+        layout.addWidget(self._build_memory())
         layout.addWidget(self._build_about())
         layout.addStretch(1)
+        self._search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        self._search_shortcut.setContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self._search_shortcut.activated.connect(self._focus_search)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -154,6 +272,7 @@ class SettingsPage(QWidget):
 
     def _card(self, title: str, subtitle: str = "") -> tuple[Card, QVBoxLayout]:
         card = Card()
+        self._search_entries.append(card)
         heading = QLabel(title)
         heading.setObjectName("CardTitle")
         card.body.addWidget(heading)
@@ -216,12 +335,74 @@ class SettingsPage(QWidget):
         text.addWidget(body)
         row.addLayout(text, 1)
         switch = ToggleSwitch(checked)
+        switch.setAccessibleName(title)
         row.addWidget(switch, 0, Qt.AlignmentFlag.AlignTop)
         return host, switch
 
     def _flash_saved(self, message: str = "Saved") -> None:
         self.saved.setText(message)
         self._save_timer.start()
+
+    def _focus_search(self) -> None:
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def _filter_settings(self, query: str) -> None:
+        words = [word for word in str(query).lower().split() if word]
+        visible = 0
+        for card in self._search_entries:
+            text = self._card_search_text(card)
+            show = not words or all(word in text for word in words)
+            card.setVisible(show)
+            visible += int(show)
+        self.no_matches.setVisible(bool(words) and visible == 0)
+        if words:
+            self.scroll.verticalScrollBar().setValue(0)
+
+    @staticmethod
+    def _card_search_text(card: Card) -> str:
+        parts: list[str] = []
+        for widget in card.findChildren(QWidget):
+            text = getattr(widget, "text", None)
+            if callable(text):
+                try:
+                    value = text()
+                except TypeError:
+                    value = ""
+                if isinstance(value, str):
+                    parts.append(value)
+            if isinstance(widget, QComboBox):
+                parts.extend(
+                    widget.itemText(index) for index in range(widget.count())
+                )
+            elif isinstance(widget, QLineEdit):
+                parts.append(widget.placeholderText())
+                if widget.text():
+                    parts.append(widget.text())
+        return " ".join(parts).lower()
+
+    def _save_theme(self) -> None:
+        if self._loading:
+            return
+        key = normalise_theme(str(self.theme.currentData() or "paper"))
+        if key == normalise_theme(str(self.window.config.get("theme", "paper"))):
+            return
+        self._flash_saved("Changing theme…")
+        QTimer.singleShot(0, lambda: self._apply_theme(key))
+
+    def _apply_theme(self, key: str) -> None:
+        if self.window.apply_theme(key):
+            return
+        # The window refused (usually because a reply is running). Put the
+        # selector back where the saved setting says it should be.
+        self._loading = True
+        try:
+            index = self.theme.findData(
+                normalise_theme(str(self.window.config.get("theme", "paper")))
+            )
+            self.theme.setCurrentIndex(index if index >= 0 else 0)
+        finally:
+            self._loading = False
 
     # ------------------------------------------------------------------- build
 
@@ -242,6 +423,40 @@ class SettingsPage(QWidget):
         body.addLayout(grid)
         self.name.editingFinished.connect(self._save_person)
         self.city.editingFinished.connect(self._save_person)
+        return card
+
+    def _build_appearance(self) -> Card:
+        card, body = self._card(
+            "Appearance",
+            "Two faces of the same room. Paper is the original cream and "
+            "terracotta; Midnight keeps the warmth on dark paper.",
+        )
+        body.addWidget(self._label("Theme"))
+        self.theme = QComboBox()
+        self.theme.setAccessibleName("Interface theme")
+        for key, label in THEME_LABELS.items():
+            self.theme.addItem(label, key)
+        index = self.theme.findData(
+            normalise_theme(str(self.window.config.get("theme", "paper")))
+        )
+        self.theme.setCurrentIndex(index if index >= 0 else 0)
+        self.theme.currentIndexChanged.connect(self._save_theme)
+        body.addWidget(self.theme)
+        note = QLabel(
+            "The window redraws in place, keeping the conversation, draft and "
+            "attachments you have open. No restart is needed."
+        )
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        body.addWidget(note)
+        keys = QLabel(
+            "Keyboard · Ctrl+N new conversation · Ctrl+, Settings · "
+            "Ctrl+Shift+A Activity · Ctrl+K search · Ctrl+Space listen · "
+            "Esc stops a reply or speech."
+        )
+        keys.setObjectName("Tiny")
+        keys.setWordWrap(True)
+        body.addWidget(keys)
         return card
 
     def _build_voice(self) -> Card:
@@ -304,6 +519,23 @@ class SettingsPage(QWidget):
         body.addWidget(pace)
         self._rate_changed(self.rate.value())
 
+        sense_row = QWidget()
+        sense_layout = QHBoxLayout(sense_row)
+        sense_layout.setContentsMargins(0, 0, 0, 0)
+        sense_layout.setSpacing(10)
+        sense_label = self._label("Wake sensitivity")
+        self.wake_sensitivity = QComboBox()
+        current_sensitivity = str(
+            self.window.config.get("wake_sensitivity", "balanced")
+        )
+        for sense_id, note in WAKE_SENSITIVITY_NOTES.items():
+            self.wake_sensitivity.addItem(note, sense_id)
+        sense_index = self.wake_sensitivity.findData(current_sensitivity)
+        self.wake_sensitivity.setCurrentIndex(sense_index if sense_index >= 0 else 1)
+        sense_layout.addWidget(sense_label)
+        sense_layout.addWidget(self.wake_sensitivity, 1)
+        body.addWidget(sense_row)
+
         devices = QGridLayout()
         devices.setHorizontalSpacing(12)
         devices.setVerticalSpacing(4)
@@ -328,9 +560,16 @@ class SettingsPage(QWidget):
         devices.setColumnStretch(0, 1)
         devices.setColumnStretch(1, 1)
         body.addLayout(devices)
+        device_actions = QHBoxLayout()
+        refresh_devices = PillButton("Refresh device list", "refresh", "quiet")
+        refresh_devices.clicked.connect(self._refresh_devices)
+        device_actions.addWidget(refresh_devices)
+        device_actions.addStretch(1)
+        body.addLayout(device_actions)
 
         self.voice.currentIndexChanged.connect(self._save_voice)
         self.style.currentIndexChanged.connect(self._save_voice)
+        self.wake_sensitivity.currentIndexChanged.connect(self._save_voice)
         self.input_device.currentIndexChanged.connect(self._save_voice)
         self.output_device.currentIndexChanged.connect(self._save_voice)
 
@@ -350,10 +589,40 @@ class SettingsPage(QWidget):
         self.wake_toggle.toggled.connect(self._save_wake)
         body.addWidget(wake_row)
 
+        noise_row, self.noise_toggle = self._toggle_row(
+            "Clean up background noise",
+            "A local filter removes steady fan and desk noise before transcription. "
+            "It never sends audio anywhere.",
+            bool(self.window.config.get("noise_suppression", True)),
+        )
+        self.noise_toggle.toggled.connect(self._save_voice)
+        body.addWidget(noise_row)
+
+        live_row, self.live_toggle = self._toggle_row(
+            "Show words while I speak",
+            "A lightweight partial transcript appears during recording. The final "
+            "answer always uses a full second pass.",
+            bool(self.window.config.get("live_transcription", True)),
+        )
+        self.live_toggle.toggled.connect(self._save_voice)
+        body.addWidget(live_row)
+
+        follow_row, self.followup_toggle = self._toggle_row(
+            "Keep a spoken conversation going",
+            "After a spoken answer, Snugger listens once more without the wake "
+            "phrase. A typed message or the Stop control ends the loop.",
+            bool(self.window.config.get("voice_followup", False)),
+        )
+        self.followup_toggle.toggled.connect(self._save_voice)
+        body.addWidget(follow_row)
+
         actions = QHBoxLayout()
         actions.setSpacing(8)
         preview = PillButton("Preview voice", "volume", "ghost")
         preview.clicked.connect(self._preview_voice)
+        floating = PillButton("Floating assistant", "chat", "ghost")
+        floating.clicked.connect(self.window.toggle_floating_assistant)
+        self.floating_button = floating
         self.voice_status = QLabel("")
         self.voice_status.setObjectName("Tiny")
         if not piper_available():
@@ -361,6 +630,7 @@ class SettingsPage(QWidget):
                 "Piper is not installed. The built-in Windows voice will be used."
             )
         actions.addWidget(preview)
+        actions.addWidget(floating)
         actions.addWidget(self.voice_status, 1)
         body.addLayout(actions)
         return card
@@ -368,8 +638,9 @@ class SettingsPage(QWidget):
     def _build_intelligence(self) -> Card:
         card, body = self._card(
             "Intelligence",
-            "One conversation, several providers. Auto tries whatever you have "
-            "connected, in order. Keys are encrypted for this Windows account.",
+            "A pinned provider is used alone. Automatic fallback is a separate "
+            "choice because it sends the same conversation to another provider. "
+            "Keys are encrypted for this Windows account.",
         )
 
         grid = QGridLayout()
@@ -402,6 +673,16 @@ class SettingsPage(QWidget):
         grid.setColumnStretch(1, 1)
         body.addLayout(grid)
 
+        fallback_row, self.fallback_toggle = self._toggle_row(
+            "Try another provider if the pinned one fails",
+            "Off by default. When on, a failed request may send the same "
+            "conversation, saved facts and tool results to the next configured "
+            "provider. Turn it on only if you are comfortable with that.",
+            bool(self.window.config.get("allow_provider_fallback", False)),
+        )
+        self.fallback_toggle.toggled.connect(self._save_provider_fallback)
+        body.addWidget(fallback_row)
+
         depth_wrap = QWidget()
         depth_box = QVBoxLayout(depth_wrap)
         depth_box.setContentsMargins(0, 0, 0, 0)
@@ -417,6 +698,94 @@ class SettingsPage(QWidget):
         self.depth.currentIndexChanged.connect(self._save_depth)
         depth_box.addWidget(self.depth)
         body.addWidget(depth_wrap)
+
+        generation = QGridLayout()
+        generation.setHorizontalSpacing(12)
+        generation.setVerticalSpacing(4)
+
+        temp_wrap = QWidget()
+        temp_box = QVBoxLayout(temp_wrap)
+        temp_box.setContentsMargins(0, 0, 0, 0)
+        temp_box.setSpacing(4)
+        temp_box.addWidget(self._label("Temperature"))
+        self.temperature = QComboBox()
+        for value, label in TEMPERATURE_CHOICES:
+            self.temperature.addItem(label, value)
+        index = self.temperature.findData(
+            str(self.window.config.get("temperature", 0.6))
+        )
+        self.temperature.setCurrentIndex(index if index >= 0 else 2)
+        self.temperature.currentIndexChanged.connect(self._save_generation)
+        temp_box.addWidget(self.temperature)
+        generation.addWidget(temp_wrap, 0, 0)
+
+        reason_wrap = QWidget()
+        reason_box = QVBoxLayout(reason_wrap)
+        reason_box.setContentsMargins(0, 0, 0, 0)
+        reason_box.setSpacing(4)
+        reason_box.addWidget(self._label("Reasoning effort"))
+        self.reasoning = QComboBox()
+        for value, label in REASONING_CHOICES:
+            self.reasoning.addItem(label, value)
+        index = self.reasoning.findData(
+            str(self.window.config.get("reasoning_effort", "auto"))
+        )
+        self.reasoning.setCurrentIndex(index if index >= 0 else 0)
+        self.reasoning.currentIndexChanged.connect(self._save_generation)
+        reason_box.addWidget(self.reasoning)
+        generation.addWidget(reason_wrap, 0, 1)
+
+        tokens_wrap = QWidget()
+        tokens_box = QVBoxLayout(tokens_wrap)
+        tokens_box.setContentsMargins(0, 0, 0, 0)
+        tokens_box.setSpacing(4)
+        tokens_box.addWidget(self._label("Output token ceiling"))
+        self.max_tokens = QLineEdit()
+        configured_tokens = int(self.window.config.get("max_output_tokens", 0) or 0)
+        self.max_tokens.setText(str(configured_tokens) if configured_tokens else "")
+        self.max_tokens.setPlaceholderText("Automatic · from answer depth")
+        self.max_tokens.editingFinished.connect(self._save_generation)
+        tokens_box.addWidget(self.max_tokens)
+        generation.addWidget(tokens_wrap, 0, 2)
+        generation.setColumnStretch(0, 1)
+        generation.setColumnStretch(1, 1)
+        generation.setColumnStretch(2, 1)
+        body.addLayout(generation)
+
+        openai_wrap = QWidget()
+        openai_box = QVBoxLayout(openai_wrap)
+        openai_box.setContentsMargins(0, 0, 0, 0)
+        openai_box.setSpacing(4)
+        openai_box.addWidget(self._label("OpenAI API"))
+        self.openai_api = QComboBox()
+        for value, label in OPENAI_API_CHOICES:
+            self.openai_api.addItem(label, value)
+        index = self.openai_api.findData(
+            str(self.window.config.get("openai_api", "chat"))
+        )
+        self.openai_api.setCurrentIndex(index if index >= 0 else 0)
+        self.openai_api.currentIndexChanged.connect(self._save_generation)
+        openai_box.addWidget(self.openai_api)
+        self.openai_api_wrap = openai_wrap
+        body.addWidget(openai_wrap)
+
+        meta_row, self.meta_toggle = self._toggle_row(
+            "Show model and usage under replies",
+            "Adds the answering model, token count, latency and an estimated "
+            "cost when the price is known. The estimate is not a bill.",
+            bool(self.window.config.get("show_reply_meta", True)),
+        )
+        self.meta_toggle.toggled.connect(self._save_reply_display)
+        body.addWidget(meta_row)
+
+        stream_row, self.stream_toggle = self._toggle_row(
+            "Stream answers as they are written",
+            "Shows text as the model produces it. Turn this off if a provider "
+            "streams badly; answers will appear all at once instead.",
+            bool(self.window.config.get("stream_replies", True)),
+        )
+        self.stream_toggle.toggled.connect(self._save_reply_display)
+        body.addWidget(stream_row)
 
         key_wrap = QWidget()
         key_box = QVBoxLayout(key_wrap)
@@ -472,6 +841,23 @@ class SettingsPage(QWidget):
         details.setColumnStretch(0, 1)
         details.setColumnStretch(1, 1)
         body.addLayout(details)
+
+        catalogue_wrap = QWidget()
+        catalogue_box = QVBoxLayout(catalogue_wrap)
+        catalogue_box.setContentsMargins(0, 0, 0, 0)
+        catalogue_box.setSpacing(4)
+        catalogue_box.addWidget(self._label("Model catalogue"))
+        self.model_search = QLineEdit()
+        self.model_search.setPlaceholderText(
+            "Search by model name or capability, then click a result"
+        )
+        self.model_search.textChanged.connect(self._filter_catalogue)
+        catalogue_box.addWidget(self.model_search)
+        self.model_catalogue = QListWidget()
+        self.model_catalogue.setFixedHeight(118)
+        self.model_catalogue.itemClicked.connect(self._pick_catalogue_model)
+        catalogue_box.addWidget(self.model_catalogue)
+        body.addWidget(catalogue_wrap)
 
         test_row = QHBoxLayout()
         test_row.setSpacing(8)
@@ -616,14 +1002,24 @@ class SettingsPage(QWidget):
         confirm_box.addWidget(self.confirm_mode)
         body.addWidget(confirm_wrap)
 
-        cloud_row, self.cloud_toggle = self._toggle_row(
-            "Allow cloud AI providers",
-            "When off, Snugger refuses to send conversation text to Gemini, OpenAI, "
-            "Claude or OpenRouter. Local Ollama or a local endpoint still works.",
-            bool(self.window.config.get("cloud_enabled", True)),
-        )
-        self.cloud_toggle.toggled.connect(self._save_permissions)
-        body.addWidget(cloud_row)
+        network_wrap = QWidget()
+        network_box = QVBoxLayout(network_wrap)
+        network_box.setContentsMargins(0, 0, 0, 0)
+        network_box.setSpacing(4)
+        network_box.addWidget(self._label("Network mode"))
+        self.network_mode = QComboBox()
+        for mode in MODES:
+            self.network_mode.addItem(MODE_LABELS[mode], mode)
+        index = self.network_mode.findData(effective_mode(self.window.config))
+        self.network_mode.setCurrentIndex(index if index >= 0 else 0)
+        self.network_mode.currentIndexChanged.connect(self._save_permissions)
+        network_box.addWidget(self.network_mode)
+        self.network_note = QLabel("")
+        self.network_note.setObjectName("Tiny")
+        self.network_note.setWordWrap(True)
+        network_box.addWidget(self.network_note)
+        body.addWidget(network_wrap)
+        self._refresh_network_note()
 
         close_row, self.close_toggle = self._toggle_row(
             "Allow closing apps",
@@ -681,9 +1077,12 @@ class SettingsPage(QWidget):
         clear_chat.clicked.connect(self._clear_chat)
         clear_mail = PillButton("Clear mail cache", "trash", "ghost")
         clear_mail.clicked.connect(self._clear_mail)
+        clear_activity = PillButton("Clear activity log", "trash", "ghost")
+        clear_activity.clicked.connect(self._clear_activity)
         actions.addWidget(open_data)
         actions.addWidget(clear_chat)
         actions.addWidget(clear_mail)
+        actions.addWidget(clear_activity)
         actions.addStretch(1)
         body.addLayout(actions)
 
@@ -696,6 +1095,184 @@ class SettingsPage(QWidget):
         note.setWordWrap(True)
         body.addWidget(note)
         return card
+
+    def _build_memory(self) -> Card:
+        card, body = self._card(
+            "Saved facts",
+            "Small facts Snugger may remember between conversations. Review them "
+            "here; nothing is saved during a temporary conversation.",
+        )
+        self.memory_toggle = ToggleSwitch(
+            bool(self.window.config.get("memory_enabled", True))
+        )
+        self.memory_toggle.toggled.connect(self._save_memory_settings)
+        body.addWidget(
+            self._toggle_line(
+                "Use saved facts",
+                "Add facts to a request only when their words overlap what you "
+                "asked. The remember and forget tools also follow this switch.",
+                self.memory_toggle,
+            )
+        )
+        self.memory_cloud_toggle = ToggleSwitch(
+            bool(self.window.config.get("memory_cloud_enabled", True))
+        )
+        self.memory_cloud_toggle.toggled.connect(self._save_memory_settings)
+        body.addWidget(
+            self._toggle_line(
+                "Allow saved facts with cloud providers",
+                "When off, facts stay out of every request that could reach a "
+                "hosted provider. Local and offline modes are unaffected.",
+                self.memory_cloud_toggle,
+            )
+        )
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("Facts on this laptop")
+        title.setStyleSheet("font-weight: 600;")
+        header.addWidget(title)
+        header.addStretch(1)
+        add = PillButton("Add fact", "plus", "ghost")
+        add.clicked.connect(self._add_memory)
+        header.addWidget(add)
+        body.addLayout(header)
+
+        self.memory_host = QWidget()
+        self.memory_layout = QVBoxLayout(self.memory_host)
+        self.memory_layout.setContentsMargins(0, 0, 0, 0)
+        self.memory_layout.setSpacing(4)
+        body.addWidget(self.memory_host)
+        self._refresh_memory()
+
+        note = QLabel(
+            "Facts are not sent just because they exist. They are stored in the "
+            "local database and can be edited or removed at any time."
+        )
+        note.setObjectName("Tiny")
+        note.setWordWrap(True)
+        body.addWidget(note)
+        return card
+
+    def _toggle_line(
+        self, title: str, subtitle: str, toggle: ToggleSwitch
+    ) -> QWidget:
+        host = QWidget()
+        row = QHBoxLayout(host)
+        row.setContentsMargins(0, 2, 0, 2)
+        row.setSpacing(12)
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        heading = QLabel(title)
+        heading.setStyleSheet("font-weight: 600;")
+        detail = QLabel(subtitle)
+        detail.setObjectName("Muted")
+        detail.setWordWrap(True)
+        text.addWidget(heading)
+        text.addWidget(detail)
+        row.addLayout(text, 1)
+        row.addWidget(toggle, 0, Qt.AlignmentFlag.AlignTop)
+        return host
+
+    def _save_memory_settings(self) -> None:
+        if self._loading:
+            return
+        enabled = self.memory_toggle.isChecked()
+        self.memory_cloud_toggle.setEnabled(enabled)
+        self.window.config.update(
+            {
+                "memory_enabled": enabled,
+                "memory_cloud_enabled": self.memory_cloud_toggle.isChecked(),
+            }
+        )
+        self._flash_saved("Memory settings saved")
+
+    def _refresh_memory(self) -> None:
+        if not hasattr(self, "memory_layout"):
+            return
+        clear_layout(self.memory_layout)
+        rows = self.window.store.list_memories()
+        if not rows:
+            empty = QLabel(
+                "Nothing saved yet. Ask Snugger to remember something, or add a "
+                "fact here."
+            )
+            empty.setObjectName("Muted")
+            empty.setWordWrap(True)
+            self.memory_layout.addWidget(empty)
+            return
+        for fact in rows[:100]:
+            line = QFrame()
+            line.setObjectName("FlatCard")
+            layout = QHBoxLayout(line)
+            layout.setContentsMargins(10, 7, 10, 7)
+            layout.setSpacing(10)
+            text = QVBoxLayout()
+            text.setContentsMargins(0, 0, 0, 0)
+            text.setSpacing(1)
+            key = QLabel(str(fact.get("key") or "fact"))
+            key.setStyleSheet("font-weight: 600; font-size: 12px;")
+            key.setTextFormat(Qt.TextFormat.PlainText)
+            value = QLabel(str(fact.get("value") or ""))
+            value.setObjectName("Muted")
+            value.setWordWrap(True)
+            text.addWidget(key)
+            text.addWidget(value)
+            layout.addLayout(text, 1)
+            edit = IconButton("edit", "Edit this fact", 26)
+            edit.clicked.connect(
+                lambda _checked=False, row=fact: self._edit_memory(row)
+            )
+            forget = IconButton("trash", "Forget this fact", 26)
+            forget.clicked.connect(
+                lambda _checked=False, row=fact: self._forget_memory(row)
+            )
+            layout.addWidget(edit, 0, Qt.AlignmentFlag.AlignTop)
+            layout.addWidget(forget, 0, Qt.AlignmentFlag.AlignTop)
+            self.memory_layout.addWidget(line)
+
+    def _add_memory(self) -> None:
+        dialog = MemoryDialog(parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        key, value = dialog.values()
+        if not key or not value:
+            self.window.notify("Saved fact", "A fact needs both a label and a value.")
+            return
+        self.window.store.update_memory("", key, value)
+        self.window.store.log_activity("memory", "saved a fact", "safe")
+        self._refresh_memory()
+        self._flash_saved("Fact saved")
+
+    def _edit_memory(self, fact: dict) -> None:
+        old_key = str(fact.get("key") or "")
+        dialog = MemoryDialog(old_key, str(fact.get("value") or ""), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        key, value = dialog.values()
+        if not key or not value:
+            self.window.notify("Saved fact", "A fact needs both a label and a value.")
+            return
+        self.window.store.update_memory(old_key, key, value)
+        self.window.store.log_activity("memory", "edited a fact", "safe")
+        self._refresh_memory()
+        self._flash_saved("Fact updated")
+
+    def _forget_memory(self, fact: dict) -> None:
+        key = str(fact.get("key") or "")
+        dialog = ConfirmDialog(
+            "Forget this fact?",
+            f"“{key}” will be removed from this laptop. Conversations and tasks "
+            "are not affected.",
+            self.window,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.window.store.forget(key)
+        self.window.store.log_activity("memory", "forgot a fact", "safe")
+        self._refresh_memory()
+        self._flash_saved("Fact removed")
 
     def _build_about(self) -> Card:
         card, body = self._card("About")
@@ -739,6 +1316,31 @@ class SettingsPage(QWidget):
             index = combo.findData(int(value))
         combo.setCurrentIndex(index if index >= 0 else 0)
 
+    def _refresh_devices(self) -> None:
+        # Device indexes can change when hardware is plugged in or removed.
+        # Remember the names so a refresh keeps the same physical device
+        # selected instead of silently jumping to whichever device now owns
+        # the old index.
+        current_input = self.input_device.currentText()
+        current_output = self.output_device.currentText()
+        for combo, devices in (
+            (self.input_device, input_devices()),
+            (self.output_device, output_devices()),
+        ):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("System default", "")
+            for device in devices:
+                combo.addItem(device.name, device.index)
+            combo.blockSignals(False)
+        for combo, name in (
+            (self.input_device, current_input),
+            (self.output_device, current_output),
+        ):
+            index = combo.findText(name) if name else -1
+            combo.setCurrentIndex(index if index >= 0 else 0)
+        self._save_voice()
+
     def _rate_changed(self, value: int) -> None:
         self.rate_value.setText(f"{value / 100:.2f}×")
 
@@ -772,9 +1374,15 @@ class SettingsPage(QWidget):
                 "speak_replies": self.speak_toggle.isChecked(),
                 "input_device": input_device if input_device is not None else "",
                 "output_device": output_device if output_device is not None else "",
+                "wake_sensitivity": str(
+                    self.wake_sensitivity.currentData() or "balanced"
+                ),
+                "noise_suppression": self.noise_toggle.isChecked(),
+                "live_transcription": self.live_toggle.isChecked(),
+                "voice_followup": self.followup_toggle.isChecked(),
             }
         )
-        self.window.voice.set_enabled(bool(self.window.config.get("wake_enabled", True)))
+        self.window.apply_voice_settings()
         self._flash_saved()
 
     def _save_wake(self, enabled: bool) -> None:
@@ -784,18 +1392,27 @@ class SettingsPage(QWidget):
     def _save_permissions(self) -> None:
         if self._loading:
             return
+        mode = str(self.network_mode.currentData() or "cloud")
         self.window.config.update(
             {
                 "allow_close_apps": self.close_toggle.isChecked(),
                 "close_to_tray": self.tray_toggle.isChecked(),
                 "confirm_actions": str(self.confirm_mode.currentData() or "sensitive"),
-                "cloud_enabled": self.cloud_toggle.isChecked(),
+                "network_mode": mode,
+                "cloud_enabled": mode == "cloud",
             }
         )
+        self._refresh_network_note()
         self.window.assistant.llm.reset()
         self.window.pages["chat"].refresh_connection()
         self._refresh_key_status()
         self._flash_saved()
+
+    def _refresh_network_note(self) -> None:
+        if not hasattr(self, "network_note"):
+            return
+        mode = str(self.network_mode.currentData() or "cloud")
+        self.network_note.setText(MODE_DESCRIPTIONS.get(mode, ""))
 
     def _toggle_autostart(self, enabled: bool) -> None:
         if self._loading:
@@ -878,6 +1495,8 @@ class SettingsPage(QWidget):
                 )
             )
             self.base_url.setPlaceholderText(DEFAULT_BASE_URLS.get(provider, "https://…"))
+        self.openai_api_wrap.setVisible(provider == "openai")
+        self._fill_catalogue(provider)
         self.remove_key.setEnabled(self.window.config.has_secret(SECRET_NAMES[provider]))
 
     def _save_provider_pref(self) -> None:
@@ -890,6 +1509,16 @@ class SettingsPage(QWidget):
         self._refresh_key_status()
         self.window.pages["chat"].refresh_connection()
         self._flash_saved()
+
+    def _save_provider_fallback(self) -> None:
+        if self._loading:
+            return
+        self.window.config.set(
+            "allow_provider_fallback", bool(self.fallback_toggle.isChecked())
+        )
+        self.window.assistant.llm.reset()
+        self._refresh_key_status()
+        self._flash_saved("Provider fallback updated")
 
     def _apply_model_preset(self, _index: int = -1) -> None:
         if self._loading:
@@ -905,6 +1534,75 @@ class SettingsPage(QWidget):
             "answer_depth", str(self.depth.currentData() or "detailed")
         )
         self._flash_saved("Answer depth saved")
+
+    def _save_generation(self) -> None:
+        if self._loading:
+            return
+        try:
+            temperature = float(self.temperature.currentData() or 0.6)
+        except (TypeError, ValueError):
+            temperature = 0.6
+        try:
+            max_tokens = int(self.max_tokens.text().strip() or 0)
+        except ValueError:
+            max_tokens = 0
+        max_tokens = max(0, min(32768, max_tokens))
+        self.window.config.update(
+            {
+                "temperature": temperature,
+                "reasoning_effort": str(
+                    self.reasoning.currentData() or "auto"
+                ),
+                "max_output_tokens": max_tokens,
+                "openai_api": str(self.openai_api.currentData() or "chat"),
+            }
+        )
+        self._flash_saved("Generation settings saved")
+
+    def _save_reply_display(self) -> None:
+        if self._loading:
+            return
+        self.window.config.update(
+            {
+                "show_reply_meta": bool(self.meta_toggle.isChecked()),
+                "stream_replies": bool(self.stream_toggle.isChecked()),
+            }
+        )
+        self._flash_saved("Reply display saved")
+
+    def _fill_catalogue(
+        self, provider: str, models: list[str] | None = None
+    ) -> None:
+        names = list(models if models is not None else MODEL_PRESETS.get(provider, []))
+        current = self.model_field.text().strip()
+        if current and current not in names:
+            names.insert(0, current)
+        self.model_catalogue.clear()
+        for name in names:
+            label = capability_label(provider, name)
+            item = QListWidgetItem(f"{name}  ·  {label}")
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(f"{name}\n{label}\nClick to put this model in the field above.")
+            self.model_catalogue.addItem(item)
+        self._filter_catalogue(self.model_search.text())
+
+    def _filter_catalogue(self, text: str) -> None:
+        needle = (text or "").strip().lower()
+        for index in range(self.model_catalogue.count()):
+            item = self.model_catalogue.item(index)
+            item.setHidden(bool(needle) and needle not in item.text().lower())
+
+    def _pick_catalogue_model(self, item: QListWidgetItem) -> None:
+        name = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if not name:
+            return
+        self.model_field.setText(name)
+        index = self.model_preset.findData(name)
+        if index >= 0:
+            self.model_preset.blockSignals(True)
+            self.model_preset.setCurrentIndex(index)
+            self.model_preset.blockSignals(False)
+        self._flash_saved("Model selected — press Save provider to keep it")
 
     def _test_provider(self) -> None:
         provider = str(self.provider_edit.currentData() or "gemini")
@@ -925,7 +1623,9 @@ class SettingsPage(QWidget):
 
         def work() -> None:
             try:
-                models = fetch_models(provider, key, base)
+                models = fetch_models(
+                    provider, key, base, config=self.window.config
+                )
             except Exception as exc:
                 self.provider_tested.emit(False, str(exc)[:400], [])
                 return
@@ -961,6 +1661,15 @@ class SettingsPage(QWidget):
             self.model_field.setText(str(models[0]))
             self.model_preset.setCurrentIndex(self.model_preset.findData(models[0]))
         self.model_preset.blockSignals(False)
+        provider = str(self.provider_edit.currentData() or "gemini")
+        self._fill_catalogue(
+            provider,
+            [
+                str(self.model_preset.itemData(index) or "")
+                for index in range(self.model_preset.count())
+                if self.model_preset.itemData(index)
+            ],
+        )
 
     def _save_provider(self) -> None:
         provider = str(self.provider_edit.currentData() or "gemini")
@@ -1025,20 +1734,30 @@ class SettingsPage(QWidget):
                 + (" (local, if running)" if name == "ollama" else "")
                 for name in providers
             )
+            pinned = str(self.window.config.get("llm_provider", "auto")).lower()
+            fallback = bool(self.window.config.get("allow_provider_fallback", False))
+            if pinned != "auto" and not fallback:
+                route = "Only this provider will be used."
+            else:
+                route = "Chat may try them in this order."
             self.key_status.setStyleSheet(
                 f"color: {PALETTE['sage']}; font-size: 11px;"
             )
-            self.key_status.setText(
-                f"Available: {order}. Chat and tools will try them in order."
-            )
+            self.key_status.setText(f"Available: {order}. {route}")
         else:
             self.key_status.setStyleSheet(
                 f"color: {PALETTE['danger']}; font-size: 11px;"
             )
-            if not bool(self.window.config.get("cloud_enabled", True)):
+            mode = effective_mode(self.window.config)
+            if mode == "offline":
                 self.key_status.setText(
-                    "Cloud AI is switched off. Turn it on in Permissions, or connect "
-                    "a local model."
+                    "Offline mode is on. Only a model running on this PC can answer; "
+                    "change the network mode in Permissions to reconnect."
+                )
+            elif mode == "private":
+                self.key_status.setText(
+                    "Private mode is on, so hosted AI is not used. Connect a local "
+                    "Ollama or custom endpoint, or switch to Cloud and local."
                 )
             else:
                 self.key_status.setText(
@@ -1053,6 +1772,10 @@ class SettingsPage(QWidget):
     def focus_providers(self) -> None:
         self.scroll.ensureWidgetVisible(self.intelligence_card)
         self.provider_edit.setFocus()
+
+    def focus_email(self) -> None:
+        self.scroll.ensureWidgetVisible(self.email_address)
+        self.email_address.setFocus()
 
     def _save_mail(self, announce: bool) -> None:
         address = self.email_address.text().strip()
@@ -1154,6 +1877,12 @@ class SettingsPage(QWidget):
             color = {
                 "blocked": PALETTE["danger"],
                 "denied": PALETTE["danger"],
+                "failed": PALETTE["danger"],
+                "invalid": PALETTE["danger"],
+                "cancelled": PALETTE["gold"],
+                "duplicate": PALETTE["gold"],
+                "confirmed": PALETTE["sage"],
+                "ok": PALETTE["sage"],
                 "allowed": PALETTE["sage"],
             }.get(risk, PALETTE["muted"])
             chip = QLabel(risk)
@@ -1169,17 +1898,29 @@ class SettingsPage(QWidget):
 
     def _clear_chat(self) -> None:
         dialog = ConfirmDialog(
-            "Clear the conversation?",
-            "Every stored message is removed from this laptop. Tasks, mail and "
-            "calendar entries stay.",
+            "Clear all chat history?",
+            "Every stored conversation and message is removed from this laptop. "
+            "Tasks, mail, notes and saved facts stay.",
             self.window,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.window.store.clear_messages()
+            self.window.store.clear_all_conversations()
             self.window.pages["chat"].new_chat()
             self.window.store.log_activity("privacy", "cleared chat history", "safe")
             self._refresh_activity()
             self._flash_saved("Chat cleared")
+
+    def _clear_activity(self) -> None:
+        dialog = ConfirmDialog(
+            "Clear the activity log?",
+            "Every recorded tool call, confirmation and outcome is removed. This "
+            "does not change tasks, mail, notes or memories.",
+            self.window,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.window.store.clear_activity()
+            self._refresh_activity()
+            self._flash_saved("Activity log cleared")
 
     def _clear_mail(self) -> None:
         dialog = ConfirmDialog(
@@ -1202,18 +1943,40 @@ class SettingsPage(QWidget):
         self._loading = True
         self.name.setText(str(self.window.config.get("user_name", "")))
         self.city.setText(str(self.window.config.get("city", "")))
+        self.theme.blockSignals(True)
+        index = self.theme.findData(
+            normalise_theme(str(self.window.config.get("theme", "paper")))
+        )
+        self.theme.setCurrentIndex(index if index >= 0 else 0)
+        self.theme.blockSignals(False)
         self.wake_toggle.blockSignals(True)
         self.wake_toggle.setChecked(bool(self.window.config.get("wake_enabled", True)))
         self.wake_toggle.blockSignals(False)
         self.speak_toggle.blockSignals(True)
         self.speak_toggle.setChecked(bool(self.window.config.get("speak_replies", True)))
         self.speak_toggle.blockSignals(False)
+        self.wake_sensitivity.blockSignals(True)
+        index = self.wake_sensitivity.findData(
+            str(self.window.config.get("wake_sensitivity", "balanced"))
+        )
+        self.wake_sensitivity.setCurrentIndex(index if index >= 0 else 1)
+        self.wake_sensitivity.blockSignals(False)
+        for toggle, key, default in (
+            (self.noise_toggle, "noise_suppression", True),
+            (self.live_toggle, "live_transcription", True),
+            (self.followup_toggle, "voice_followup", False),
+        ):
+            toggle.blockSignals(True)
+            toggle.setChecked(bool(self.window.config.get(key, default)))
+            toggle.blockSignals(False)
         self.close_toggle.blockSignals(True)
         self.close_toggle.setChecked(bool(self.window.config.get("allow_close_apps", False)))
         self.close_toggle.blockSignals(False)
-        self.cloud_toggle.blockSignals(True)
-        self.cloud_toggle.setChecked(bool(self.window.config.get("cloud_enabled", True)))
-        self.cloud_toggle.blockSignals(False)
+        self.network_mode.blockSignals(True)
+        index = self.network_mode.findData(effective_mode(self.window.config))
+        self.network_mode.setCurrentIndex(index if index >= 0 else 0)
+        self.network_mode.blockSignals(False)
+        self._refresh_network_note()
         self.confirm_mode.blockSignals(True)
         index = self.confirm_mode.findData(
             str(self.window.config.get("confirm_actions", "sensitive"))
@@ -1241,7 +2004,25 @@ class SettingsPage(QWidget):
         )
         self.provider_pref.setCurrentIndex(index if index >= 0 else 0)
         self.provider_pref.blockSignals(False)
+        self.fallback_toggle.blockSignals(True)
+        self.fallback_toggle.setChecked(
+            bool(self.window.config.get("allow_provider_fallback", False))
+        )
+        self.fallback_toggle.blockSignals(False)
         self._load_provider_fields()
         self._refresh_key_status()
         self._refresh_activity()
+        if hasattr(self, "memory_toggle"):
+            self.memory_toggle.blockSignals(True)
+            self.memory_toggle.setChecked(
+                bool(self.window.config.get("memory_enabled", True))
+            )
+            self.memory_toggle.blockSignals(False)
+            self.memory_cloud_toggle.blockSignals(True)
+            self.memory_cloud_toggle.setChecked(
+                bool(self.window.config.get("memory_cloud_enabled", True))
+            )
+            self.memory_cloud_toggle.blockSignals(False)
+            self.memory_cloud_toggle.setEnabled(self.memory_toggle.isChecked())
+            self._refresh_memory()
         self._loading = False

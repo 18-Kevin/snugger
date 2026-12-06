@@ -27,6 +27,15 @@ DEFAULTS: dict[str, Any] = {
     "city": "",
     "wake_word": "hey snugger",
     "wake_enabled": True,
+    # high | balanced | strict. High lowers the speech threshold.
+    "wake_sensitivity": "balanced",
+    # Remove steady fan/desk noise locally before speech recognition.
+    "noise_suppression": True,
+    # Show a partial transcript while the person is still speaking.
+    "live_transcription": True,
+    # After a spoken answer, listen again without the wake phrase.
+    "voice_followup": False,
+    "show_floating_assistant": False,
     "speak_replies": True,
     "voice": "en_GB-alba-medium",
     "voice_label": "Alba",
@@ -64,13 +73,36 @@ DEFAULTS: dict[str, Any] = {
     "output_device": "",
     "theme": "paper",
     "temperature": 0.6,
-    # detailed | balanced | concise
+    # detailed | balanced | concise | adaptive
     "answer_depth": "detailed",
+    # 0 means "choose from the answer depth". A positive value is a ceiling.
+    "max_output_tokens": 0,
+    # auto | none | low | medium | high; only sent to models that support it.
+    "reasoning_effort": "auto",
+    # chat | responses. The Responses API is OpenAI's recommended endpoint.
+    "openai_api": "chat",
+    # Show the actual answering model, token count, latency and estimated cost.
+    "show_reply_meta": True,
+    "stream_replies": True,
+    # Saved facts are added only when their words overlap the request. The
+    # second switch keeps those facts out of every request that could reach a
+    # hosted provider, even if automatic routing picks one.
+    "memory_enabled": True,
+    "memory_cloud_enabled": True,
     # sensitive | all — "all" asks before every tool call, including reads.
     "confirm_actions": "sensitive",
     # When off, Snugger refuses to send anything to a hosted AI provider and
-    # can still work with a local Ollama model.
+    # can still work with a local model. Kept for older settings files.
     "cloud_enabled": True,
+    # cloud | private | offline. Empty means "derive from cloud_enabled" so a
+    # settings file written before 1.1 behaves exactly as it did.
+    "network_mode": "",
+    # A pinned provider is never swapped silently. This has to be turned on
+    # explicitly because a fallback sends the same conversation elsewhere.
+    "allow_provider_fallback": False,
+    # A retry after an uncertain response must not repeat a completed action.
+    "prevent_duplicate_actions": True,
+    "duplicate_action_window_seconds": 300,
 }
 
 _ENV_SECRETS = {

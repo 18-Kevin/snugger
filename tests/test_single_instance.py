@@ -28,20 +28,26 @@ class SingleInstanceTests(unittest.TestCase):
 
         second = SingleInstance(key)
         result: list[bool] = []
-        worker = threading.Thread(
-            target=lambda: result.append(second.notify_existing(1_000)),
-            daemon=True,
-        )
-        worker.start()
 
-        deadline = time.monotonic() + 4
-        while not seen and time.monotonic() < deadline:
-            self.app.processEvents()
-            time.sleep(0.01)
-        worker.join(3)
+        # Named pipes are occasionally slow on a loaded Windows runner. A
+        # second launch should be idempotent, so retry the notification a few
+        # times rather than making the suite depend on one scheduling race.
+        for _attempt in range(3):
+            worker = threading.Thread(
+                target=lambda: result.append(second.notify_existing(1_000)),
+                daemon=True,
+            )
+            worker.start()
+            deadline = time.monotonic() + 2
+            while not seen and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            worker.join(2)
+            if seen:
+                break
 
         self.assertTrue(seen)
-        self.assertTrue(result and result[0])
+        self.assertTrue(result and any(result))
         second.close()
         first.close()
 

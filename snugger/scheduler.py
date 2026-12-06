@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable
 
 from .config import Config
@@ -37,12 +37,46 @@ class Scheduler(threading.Thread):
     def run(self) -> None:
         # Wait a moment so the window is ready before the first notification.
         self._stop.wait(4)
+        try:
+            self._recover_missed()
+        except Exception:
+            log.exception("Missed reminder recovery failed")
         while not self._stop.is_set():
             try:
                 self._tick()
             except Exception:
                 log.exception("Scheduler tick failed")
             self._stop.wait(20)
+
+    def _recover_missed(self) -> None:
+        """One quiet summary for reminders that passed while Snugger was closed."""
+        cutoff = (datetime.now() - timedelta(minutes=5)).replace(microsecond=0).isoformat()
+        tasks = [
+            task
+            for task in self.store.missed_reminders()
+            if str(task.get("due_at") or "") < cutoff
+        ]
+        events = self.store.missed_events(hours=24)
+        if not tasks and not events:
+            return
+        parts: list[str] = []
+        if tasks:
+            names = ", ".join(str(task["title"]) for task in tasks[:3])
+            extra = f" and {len(tasks) - 3} more" if len(tasks) > 3 else ""
+            parts.append(f"{len(tasks)} reminder(s) passed: {names}{extra}")
+        if events:
+            names = ", ".join(str(event["title"]) for event in events[:3])
+            extra = f" and {len(events) - 3} more" if len(events) > 3 else ""
+            parts.append(f"{len(events)} event(s) already started: {names}{extra}")
+        summary = "While you were away, " + "; ".join(parts) + "."
+        self.notify("While you were away", summary)
+        self.speak(summary)
+        for task in tasks:
+            self.store.mark_reminded(int(task["id"]))
+        for event in events:
+            self.store.mark_event_notified(int(event["id"]))
+        self.refresh("tasks")
+        self.refresh("calendar")
 
     def _tick(self) -> None:
         for task in self.store.due_reminders():

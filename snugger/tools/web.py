@@ -3,10 +3,46 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urljoin
 
 import requests
 
-from .base import ToolContext, tool
+from ..network import (
+    NetworkPolicyError,
+    check_online_feature,
+    check_public_web_url,
+)
+from .base import ToolContext, ToolError, tool
+
+
+def _offline(ctx: ToolContext, feature: str) -> str:
+    try:
+        check_online_feature(ctx.config, feature)
+    except NetworkPolicyError as exc:
+        return str(exc)
+    return ""
+
+
+def _get_page(url: str) -> requests.Response:
+    """Fetch a public page, validating every redirect before following it."""
+    for _ in range(6):
+        safe_url = check_public_web_url(url)
+        response = requests.get(
+            safe_url,
+            headers={"User-Agent": USER_AGENT},
+            timeout=15,
+            stream=True,
+            allow_redirects=False,
+        )
+        if response.is_redirect or response.is_permanent_redirect:
+            location = str(response.headers.get("location") or "").strip()
+            response.close()
+            if not location:
+                raise ToolError("That page redirected without saying where.")
+            url = urljoin(safe_url, location)
+            continue
+        return response
+    raise ToolError("That page redirected too many times, so I stopped.")
 
 # Identify the app honestly while staying compatible with sites that only
 # serve ordinary browser-shaped clients.
@@ -49,8 +85,12 @@ WEATHER_CODES = {
         "required": ["query"],
     },
     category="web",
+    untrusted_output=True,
 )
 def web_search(args: dict, ctx: ToolContext) -> str:
+    blocked = _offline(ctx, "Web search")
+    if blocked:
+        return blocked
     query = str(args.get("query", "")).strip()
     if not query:
         return "What should I search for?"
@@ -60,7 +100,7 @@ def web_search(args: dict, ctx: ToolContext) -> str:
 
         results = DDGS().text(query, max_results=limit)
     except Exception as exc:
-        return f"The search did not go through: {exc}"
+        raise ToolError(f"The search did not go through: {exc}") from exc
     if not results:
         return f"No results for {query!r}."
     lines = [f"Results for {query!r}:"]
@@ -84,20 +124,29 @@ def web_search(args: dict, ctx: ToolContext) -> str:
         "required": ["url"],
     },
     category="web",
+    untrusted_output=True,
 )
 def fetch_page(args: dict, ctx: ToolContext) -> str:
+    blocked = _offline(ctx, "Reading a web page")
+    if blocked:
+        return blocked
     url = str(args.get("url", "")).strip()
     if not re.match(r"^https?://", url, re.I):
         return "I can only read http or https pages."
     try:
-        response = requests.get(
-            url, headers={"User-Agent": USER_AGENT}, timeout=15, stream=True
-        )
-        response.raise_for_status()
-        content = response.raw.read(2_500_000, decode_content=True)
-        content_type = response.headers.get("content-type", "")
+        response = _get_page(url)
+        try:
+            response.raise_for_status()
+            content = response.raw.read(2_500_000, decode_content=True)
+            content_type = response.headers.get("content-type", "")
+        finally:
+            response.close()
+    except ToolError:
+        raise
+    except NetworkPolicyError as exc:
+        raise ToolError(str(exc)) from exc
     except Exception as exc:
-        return f"I could not open that page: {exc}"
+        raise ToolError(f"I could not open that page: {exc}") from exc
     if "html" not in content_type and "text" not in content_type:
         return f"That link is {content_type or 'not a web page'}, so I left it alone."
     try:
@@ -127,8 +176,12 @@ def fetch_page(args: dict, ctx: ToolContext) -> str:
         "required": [],
     },
     category="web",
+    untrusted_output=True,
 )
 def weather(args: dict, ctx: ToolContext) -> str:
+    blocked = _offline(ctx, "Weather")
+    if blocked:
+        return blocked
     city = str(args.get("city") or ctx.config.get("city") or "").strip()
     if not city:
         return "Tell me your city in Settings, or ask for the weather in a named city."
@@ -154,7 +207,7 @@ def weather(args: dict, ctx: ToolContext) -> str:
             timeout=15,
         ).json()
     except Exception as exc:
-        return f"The weather service did not answer: {exc}"
+        raise ToolError(f"The weather service did not answer: {exc}") from exc
 
     current = forecast.get("current", {})
     daily = forecast.get("daily", {})
@@ -193,8 +246,12 @@ def weather(args: dict, ctx: ToolContext) -> str:
         "required": [],
     },
     category="web",
+    untrusted_output=True,
 )
 def news(args: dict, ctx: ToolContext) -> str:
+    blocked = _offline(ctx, "News")
+    if blocked:
+        return blocked
     topic = str(args.get("topic", "")).strip()
     query = topic or "top stories"
     try:
@@ -202,7 +259,7 @@ def news(args: dict, ctx: ToolContext) -> str:
 
         items = DDGS().news(query, max_results=6)
     except Exception as exc:
-        return f"I could not fetch the news: {exc}"
+        raise ToolError(f"I could not fetch the news: {exc}") from exc
     if not items:
         return f"No recent headlines for {query}."
     lines = [f"Headlines for {query}:"]

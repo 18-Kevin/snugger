@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 
 from ..safety import Risk, resolve_read_path
-from .base import ToolContext, tool
+from .base import ToolContext, ToolError, tool
 
 APP_ALIASES = {
     "notepad": "notepad.exe",
@@ -109,7 +109,7 @@ def open_app(args: dict, ctx: ToolContext) -> str:
     if shortcut:
         os.startfile(str(shortcut))  # type: ignore[attr-defined]
         return f"Opened {name}."
-    return (
+    raise ToolError(
         f"I could not find {name} in the Start Menu. Try the exact name shown "
         "in the Start Menu, or open it yourself once so I can learn the window."
     )
@@ -166,7 +166,7 @@ def focus_window(args: dict, ctx: ToolContext) -> str:
 
     win32gui.EnumWindows(visit, None)
     if not matches:
-        return f"No open window matches {wanted!r}."
+        raise ToolError(f"No open window matches {wanted!r}.")
     hwnd, title = matches[0]
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
@@ -188,6 +188,7 @@ def focus_window(args: dict, ctx: ToolContext) -> str:
     risk=Risk.ASK,
     category="apps",
     action_label="close a window",
+    repeatable=False,
 )
 def close_window(args: dict, ctx: ToolContext) -> str:
     if not ctx.config.get("allow_close_apps", False):
@@ -210,7 +211,7 @@ def close_window(args: dict, ctx: ToolContext) -> str:
 
     win32gui.EnumWindows(visit, None)
     if not matches:
-        return f"No open window matches {wanted!r}."
+        raise ToolError(f"No open window matches {wanted!r}.")
     hwnd, title = matches[0]
     win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
     return f"Asked {title} to close."
@@ -227,6 +228,12 @@ def close_window(args: dict, ctx: ToolContext) -> str:
     category="apps",
 )
 def open_url(args: dict, ctx: ToolContext) -> str:
+    from ..network import NetworkPolicyError, check_online_feature
+
+    try:
+        check_online_feature(ctx.config, "Opening a web link")
+    except NetworkPolicyError as exc:
+        return str(exc)
     url = str(args.get("url", "")).strip()
     if not re.match(r"^https?://", url, re.I):
         return "I can only open http or https links."
@@ -247,6 +254,6 @@ def open_url(args: dict, ctx: ToolContext) -> str:
 def open_folder(args: dict, ctx: ToolContext) -> str:
     path = resolve_read_path(str(args.get("path", "")))
     if not path.exists():
-        return f"{path} does not exist."
+        raise ToolError(f"{path} does not exist.")
     os.startfile(str(path))  # type: ignore[attr-defined]
     return f"Opened {path}."

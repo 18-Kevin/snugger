@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..llm import PROVIDER_LABELS, SECRET_NAMES
+from ..network import effective_mode
 from ..voice.tts import VOICE_CHOICES
 from . import icons
 from .pages.settings import KEY_HINTS, STYLE_NOTES, VOICE_NOTES
@@ -179,10 +180,52 @@ class Onboarding(QDialog):
         page, layout = self._page(
             "Step one",
             "Good to meet you.",
-            "Snugger lives on this laptop: it can see your tasks, open apps, read mail "
-            "when you connect it, and keep the small things from slipping. It asks "
-            "before anything that changes the laptop or sends something.",
+            "Snugger lives on this laptop: it keeps tasks and calendar entries, "
+            "reads mail when you connect it, searches your files, and answers in "
+            "your own words. It asks before anything that changes the laptop or "
+            "sends something.",
         )
+        new = QFrame()
+        new.setObjectName("FlatCard")
+        new_layout = QVBoxLayout(new)
+        new_layout.setContentsMargins(12, 10, 12, 10)
+        new_layout.setSpacing(4)
+        label = QLabel("NEW IN 1.1")
+        label.setObjectName("SectionLabel")
+        label.setFont(kicker_font())
+        new_layout.addWidget(label)
+        for icon_name, text in (
+            (
+                "sparkle",
+                "Replies render Markdown, highlight code and carry a copy button.",
+            ),
+            (
+                "paperclip",
+                "Attach a PDF, Word file, spreadsheet or image to a question.",
+            ),
+            (
+                "mic",
+                "Local voice, live transcription and a floating assistant.",
+            ),
+            (
+                "search",
+                "One search box for pages, tasks, mail, notes and files.",
+            ),
+        ):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 1, 0, 1)
+            row.setSpacing(8)
+            badge = QLabel()
+            badge.setPixmap(icons.pixmap(icon_name, PALETTE["accent_dark"], 15))
+            badge.setFixedWidth(18)
+            row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+            detail = QLabel(text)
+            detail.setObjectName("Muted")
+            detail.setWordWrap(True)
+            row.addWidget(detail, 1)
+            new_layout.addLayout(row)
+        layout.addWidget(new)
+
         layout.addWidget(self._field_label("What should Snugger call you?"))
         self.name = QLineEdit()
         self.name.setPlaceholderText("Your first name")
@@ -248,9 +291,11 @@ class Onboarding(QDialog):
         page, layout = self._page(
             "Step three",
             "Connect the mind.",
-            "Choose one provider now, or add several later in Settings. The key is "
-            "sealed with Windows DPAPI for this account and never appears in the repo, "
-            "database or logs. You can skip this step and add a provider later.",
+            "Choose one provider now, or add several later in Settings. Answers "
+            "stream in with Markdown and highlighted code, and you can attach a "
+            "local document to a question. The key is sealed with Windows DPAPI for "
+            "this account and never appears in the repo, database or logs. You can "
+            "skip this step and add a provider later.",
         )
         layout.addWidget(self._field_label("Provider"))
         self.provider = QComboBox()
@@ -299,6 +344,11 @@ class Onboarding(QDialog):
                 "Keys and passwords are encrypted with Windows DPAPI. The plaintext is never written to disk.",
             ),
             (
+                "mic",
+                "Voice stays local",
+                "Speech recognition runs on this laptop. Only the text you choose to send reaches an AI provider.",
+            ),
+            (
                 "mail",
                 "Mail is read-only",
                 "Snugger opens the mailbox read-only and uses BODY.PEEK. Reading here does not mark anything read on the server.",
@@ -339,8 +389,9 @@ class Onboarding(QDialog):
         self.cloud = self._toggle(
             "Allow cloud AI providers",
             "When on, the text you send can go to Gemini, OpenAI, Claude or "
-            "OpenRouter. When off, Snugger only talks to a local model.",
-            bool(self.window.config.get("cloud_enabled", True)),
+            "OpenRouter. When off, Snugger enters Private mode and only talks to "
+            "a model running on this PC.",
+            effective_mode(self.window.config) == "cloud",
         )
         layout.addWidget(self.cloud)
 
@@ -435,6 +486,7 @@ class Onboarding(QDialog):
             self.window.config.set_secret(SECRET_NAMES[provider], key)
             self.window.assistant.llm.reset()
         voice_id = str(self.voice.currentData())
+        cloud_on = self._switch_of(self.cloud).isChecked()
         self.window.config.update(
             {
                 "user_name": self.name.text().strip(),
@@ -445,7 +497,8 @@ class Onboarding(QDialog):
                 "voice_rate": 1.0,
                 "wake_enabled": self._switch_of(self.wake).isChecked(),
                 "speak_replies": self._switch_of(self.speak).isChecked(),
-                "cloud_enabled": self._switch_of(self.cloud).isChecked(),
+                "cloud_enabled": cloud_on,
+                "network_mode": "cloud" if cloud_on else "private",
                 "confirm_actions": (
                     "all"
                     if self._switch_of(self.strict).isChecked()

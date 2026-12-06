@@ -38,6 +38,8 @@ class HomePage(QWidget):
         super().__init__(window)
         self.window = window
         self.voice_state = "idle"
+        self.speech_state = "idle"
+        self.partial_text = ""
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -241,6 +243,9 @@ class HomePage(QWidget):
 
             if kind == "task":
                 check = RoundCheck(bool(item.get("done")))
+                check.setAccessibleName(
+                    f"Complete {item.get('title', 'task')}"
+                )
                 check.toggled.connect(
                     lambda checked, task_id=item["id"]: self._complete(task_id, checked)
                 )
@@ -284,20 +289,37 @@ class HomePage(QWidget):
 
     def _refresh_status(self) -> None:
         enabled = bool(self.window.config.get("wake_enabled", True))
+        if self.speech_state == "speaking":
+            self.status_line.setText("Speaking — tap the mic or use Chat to stop.")
+            return
         if not enabled:
             self.status_line.setText("Wake word is off. Use the mic in Chat.")
             return
         if self.voice_state == "listening":
-            self.status_line.setText("Listening…")
-        elif self.voice_state == "speaking":
-            self.status_line.setText("Speaking")
+            if self.partial_text:
+                self.status_line.setText(f"Listening… “{self.partial_text[-90:]}”")
+            else:
+                self.status_line.setText("Listening…")
+        elif self.voice_state == "error":
+            self.status_line.setText("Microphone unavailable — check Settings.")
         elif self.voice_state == "off":
             self.status_line.setText("Microphone unavailable")
         else:
             self.status_line.setText("Listening for “Hey Snugger”")
 
+    def set_partial(self, text: str) -> None:
+        self.partial_text = (text or "").strip()
+        if self.voice_state == "listening":
+            self._refresh_status()
+
+    def set_speech_state(self, state: str) -> None:
+        self.speech_state = state
+        self._refresh_status()
+
     def set_voice_state(self, state: str) -> None:
         self.voice_state = state
+        if state != "listening":
+            self.partial_text = ""
         self._refresh_status()
 
     def set_wake_enabled(self, enabled: bool) -> None:

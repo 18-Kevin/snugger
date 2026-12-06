@@ -61,6 +61,13 @@ PAGE_ENTRIES = (
         "files photos videos pictures media documents share",
     ),
     (
+        "activity",
+        "Activity",
+        "Background services and the local tool-call log",
+        "activity",
+        "activity log status background services tools audit",
+    ),
+    (
         "settings",
         "Settings",
         "Voice, AI providers, mail, permissions and privacy",
@@ -75,6 +82,8 @@ ACTION_ENTRIES = (
     ("check_inbox", "Check inbox", "Fetch the latest mail", "mail", "check inbox email fetch"),
     ("talk", "Talk to Snugger", "Start listening with the microphone", "mic", "talk voice listen microphone"),
     ("share_file", "Share a file", "Copy, save or open a file to hand over", "share", "share file send copy"),
+    ("index_document", "Index a document", "Add a PDF, Office file or image to local search", "file", "index document search pdf word local"),
+    ("organise_file", "Organise a file", "Move a file into Documents\\Snugger\\Organised", "folder", "organise move file folder tidy"),
     ("open_downloads", "Open Downloads", "Show the Downloads folder", "folder", "downloads folder open"),
     ("open_documents", "Open Documents", "Show the Documents folder", "folder", "documents folder open"),
     ("open_pictures", "Open Pictures", "Show the Pictures folder", "photo", "pictures photos folder open"),
@@ -85,11 +94,13 @@ ACTION_ENTRIES = (
 CATEGORY_ORDER = {
     "Page": 0,
     "Action": 1,
-    "Task": 2,
-    "Calendar": 3,
-    "Inbox": 4,
-    "Note": 5,
-    "File": 6,
+    "Conversation": 2,
+    "Task": 3,
+    "Calendar": 4,
+    "Inbox": 5,
+    "Note": 6,
+    "Document": 7,
+    "File": 8,
     "Web": 9,
 }
 
@@ -196,11 +207,13 @@ class SearchEngine:
                 )
 
         if query:
+            hits.extend(self._conversation_hits(query))
             hits.extend(self._task_hits(query))
             hits.extend(self._event_hits(query))
             hits.extend(self._note_hits(query))
             hits.extend(self._mail_hits(query))
             hits.extend(self._file_hits(query))
+            hits.extend(self._document_hits(query))
             web_score = 20 if len(query) >= 2 else 0
             if web_score:
                 hits.append(
@@ -226,6 +239,20 @@ class SearchEngine:
                     )
                 )
         else:
+            for conversation in self.store.list_conversations(limit=6):
+                if int(conversation.get("message_count", 0) or 0) == 0:
+                    continue
+                hits.append(
+                    SearchHit(
+                        str(conversation.get("title") or "Conversation"),
+                        self._conversation_subtitle(conversation),
+                        "Conversation",
+                        "chat",
+                        "conversation",
+                        str(conversation["id"]),
+                        24,
+                    )
+                )
             for task in self.store.list_tasks("today", 6):
                 hits.append(
                     SearchHit(
@@ -259,6 +286,43 @@ class SearchEngine:
         return unique
 
     # ------------------------------------------------------------------- sources
+
+    @staticmethod
+    def _conversation_subtitle(conversation: dict[str, Any]) -> str:
+        count = int(conversation.get("message_count", 0) or 0)
+        bits = [f"{count} message{'s' if count != 1 else ''}"]
+        if conversation.get("folder"):
+            bits.append(str(conversation["folder"]))
+        if conversation.get("project"):
+            bits.append(str(conversation["project"]))
+        stamp = str(conversation.get("updated_at") or "")[:16].replace("T", " ")
+        if stamp:
+            bits.append(stamp)
+        preview = re.sub(
+            r"\s+", " ", str(conversation.get("preview") or "")
+        ).strip()
+        if preview:
+            bits.append(preview[:90])
+        return " · ".join(bits)
+
+    def _conversation_hits(self, query: str) -> list[SearchHit]:
+        rows: list[SearchHit] = []
+        for conversation in self.store.search_conversations(query, 25):
+            title = str(conversation.get("title") or "Conversation")
+            subtitle = self._conversation_subtitle(conversation)
+            score = _score(query, title, subtitle) or 30
+            rows.append(
+                SearchHit(
+                    title,
+                    subtitle,
+                    "Conversation",
+                    "chat",
+                    "conversation",
+                    str(conversation["id"]),
+                    score,
+                )
+            )
+        return rows
 
     @staticmethod
     def _task_subtitle(task: dict[str, Any]) -> str:
@@ -329,21 +393,21 @@ class SearchEngine:
 
     def _mail_hits(self, query: str) -> list[SearchHit]:
         rows: list[SearchHit] = []
-        for message in self.store.list_mail(80):
+        # Search the cached body and subject, not only the newest messages.
+        for message in self.store.search_mail(query, 80):
             subtitle = f"{message.get('sender', '')} · {message.get('subject', '')}"
-            score = _score(query, str(message.get("subject") or ""), subtitle)
-            if score:
-                rows.append(
-                    SearchHit(
-                        str(message.get("subject") or "(no subject)"),
-                        subtitle,
-                        "Inbox",
-                        "mail",
-                        "mail",
-                        str(message["id"]),
-                        score,
-                    )
+            score = _score(query, str(message.get("subject") or ""), subtitle) or 30
+            rows.append(
+                SearchHit(
+                    str(message.get("subject") or "(no subject)"),
+                    subtitle,
+                    "Inbox",
+                    "mail",
+                    "mail",
+                    str(message["id"]),
+                    score,
                 )
+            )
         return rows
 
     def _file_hits(self, query: str) -> list[SearchHit]:
@@ -365,6 +429,25 @@ class SearchEngine:
                 )
         return rows
 
+    def _document_hits(self, query: str) -> list[SearchHit]:
+        rows: list[SearchHit] = []
+        for hit in self.store.search_documents(query, 8):
+            title = f"{hit['title']} — page {hit['page']}"
+            subtitle = str(hit.get("snippet") or "").replace("\n", " ")
+            score = _score(query, hit["title"], subtitle) or 25
+            rows.append(
+                SearchHit(
+                    title,
+                    subtitle,
+                    "Document",
+                    "file",
+                    "document",
+                    f"{hit['document_id']}:{hit['page']}",
+                    score,
+                )
+            )
+        return rows
+
 
 def text_recipe(hit: SearchHit) -> str:
     """A safe chat prompt for a search hit that is not a direct action."""
@@ -377,6 +460,11 @@ def text_recipe(hit: SearchHit) -> str:
         return f"Tell me what I need to know about the event “{hit.title}”."
     if hit.category == "Inbox":
         return f"Summarise the email “{hit.title}” and what I need to do about it."
+    if hit.category == "Document":
+        return (
+            f"Open the indexed document “{hit.title}” and explain the page, with "
+            "the important details and any action it suggests."
+        )
     if hit.category == "File":
         return f"Read the file {hit.payload} and summarise the important parts."
     return hit.payload or hit.title

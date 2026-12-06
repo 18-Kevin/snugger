@@ -44,9 +44,10 @@ def pixmap(name: str, color: str | None = None, size: int = 20) -> QPixmap:
 
 
 def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
-    key = (name, color or "", size)
+    resolved = color or PALETTE["ink_soft"]
+    key = (name, resolved, size)
     if key not in _CACHE:
-        _CACHE[key] = QIcon(pixmap(name, color, size))
+        _CACHE[key] = QIcon(pixmap(name, resolved, size))
     return _CACHE[key]
 
 
@@ -138,6 +139,10 @@ def _draw(p: QPainter, name: str) -> None:
         path.closeSubpath()
         p.drawPath(path)
         p.drawLine(QPointF(11, 13.2), QPointF(20.5, 4))
+    elif name == "stop":
+        p.setBrush(p.pen().color())
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(QRectF(6, 6, 12, 12), 2.4, 2.4)
     elif name == "plus":
         p.drawLine(QPointF(12, 4.5), QPointF(12, 19.5))
         p.drawLine(QPointF(4.5, 12), QPointF(19.5, 12))
@@ -163,6 +168,24 @@ def _draw(p: QPainter, name: str) -> None:
         path.lineTo(9.5, 17.5)
         path.lineTo(19.5, 6.5)
         p.drawPath(path)
+    elif name == "star":
+        path = QPainterPath()
+        path.moveTo(12, 3.8)
+        path.lineTo(14.5, 9.1)
+        path.lineTo(20.2, 9.8)
+        path.lineTo(16, 13.9)
+        path.lineTo(17.1, 19.6)
+        path.lineTo(12, 16.8)
+        path.lineTo(6.9, 19.6)
+        path.lineTo(8, 13.9)
+        path.lineTo(3.8, 9.8)
+        path.lineTo(9.5, 9.1)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "archive":
+        p.drawRoundedRect(QRectF(3.5, 4.5, 17, 4.5), 1.4, 1.4)
+        p.drawRoundedRect(QRectF(5, 9, 14, 10.5), 1.8, 1.8)
+        p.drawLine(QPointF(9.5, 12.5), QPointF(14.5, 12.5))
     elif name == "close":
         p.drawLine(QPointF(6, 6), QPointF(18, 18))
         p.drawLine(QPointF(18, 6), QPointF(6, 18))
@@ -215,6 +238,31 @@ def _draw(p: QPainter, name: str) -> None:
                 QPointF(12 + math.cos(angle) * 6.8, 12 + math.sin(angle) * 6.8),
                 QPointF(12 + math.cos(angle) * 9, 12 + math.sin(angle) * 9),
             )
+    elif name == "moon":
+        path = QPainterPath()
+        path.moveTo(15.2, 3.8)
+        path.cubicTo(10.1, 5.2, 6.8, 9.6, 7.6, 14.3)
+        path.cubicTo(8.3, 18.6, 12.1, 21, 16.4, 20.2)
+        path.cubicTo(12.8, 18.8, 10.6, 15.1, 11.4, 11.1)
+        path.cubicTo(11.9, 8.3, 13.3, 5.7, 15.2, 3.8)
+        p.drawPath(path)
+    elif name == "activity":
+        path = QPainterPath()
+        path.moveTo(3.5, 12)
+        path.lineTo(7, 12)
+        path.lineTo(9.2, 6.2)
+        path.lineTo(12.6, 18)
+        path.lineTo(15.2, 10.2)
+        path.lineTo(17, 12)
+        path.lineTo(20.5, 12)
+        p.drawPath(path)
+    elif name == "paperclip":
+        p.save()
+        p.translate(12, 12)
+        p.rotate(-42)
+        p.drawRoundedRect(QRectF(-4.2, -9, 8.4, 18), 4.2, 4.2)
+        p.drawRoundedRect(QRectF(-1.8, -5.8, 3.6, 12), 1.8, 1.8)
+        p.restore()
     elif name == "folder":
         path = QPainterPath()
         path.moveTo(3.5, 7)

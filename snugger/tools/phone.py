@@ -7,8 +7,9 @@ from xml.sax.saxutils import escape
 
 import requests
 
+from ..network import NetworkPolicyError, check_online_feature
 from ..safety import Risk
-from .base import ToolContext, tool
+from .base import ToolContext, ToolError, tool
 
 
 @tool(
@@ -28,8 +29,13 @@ from .base import ToolContext, tool
     risk=Risk.ASK,
     category="phone",
     action_label="place a phone call",
+    repeatable=False,
 )
 def call_me(args: dict, ctx: ToolContext) -> str:
+    try:
+        check_online_feature(ctx.config, "Phone calls")
+    except NetworkPolicyError as exc:
+        raise ToolError(str(exc)) from exc
     sid = ctx.config.secret("twilio_account_sid")
     token = ctx.config.secret("twilio_auth_token")
     from_number = ctx.config.secret("twilio_number")
@@ -60,7 +66,9 @@ def call_me(args: dict, ctx: ToolContext) -> str:
                 detail = response.json().get("message", response.text[:200])
             except Exception:
                 detail = response.text[:200]
-            return f"Twilio refused the call: {detail}"
+            raise ToolError(f"Twilio refused the call: {detail}")
         return f"Calling {to_number} now."
+    except ToolError:
+        raise
     except Exception as exc:
-        return f"The call did not go through: {exc}"
+        raise ToolError(f"The call did not go through: {exc}") from exc

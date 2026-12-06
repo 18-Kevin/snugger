@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import wave
 from pathlib import Path
 from typing import Callable
@@ -122,11 +123,15 @@ class Speaker:
         self.on_state = on_state
         self.on_status = on_status
         self.speaking = threading.Event()
-        self._queue: queue.Queue[tuple[str, bool] | None] = queue.Queue()
+        self._queue: queue.Queue[tuple[str, bool, int] | None] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._speech_lock = threading.Lock()
+        self._utterance = 0
+        self._cancel_through = 0
         self._voice = None
         self._voice_id = ""
+        self._sapi_voice = None
         self._lock = threading.Lock()
         self._load_error = ""
 
@@ -146,9 +151,17 @@ class Speaker:
         if not text:
             return
         self.start()
-        self._queue.put((text[:1200], blocking))
+        with self._speech_lock:
+            self._utterance += 1
+            token = self._utterance
+        self._queue.put((text[:1200], blocking, token))
 
     def stop_speaking(self) -> None:
+        # Also cancels a phrase that is still being synthesized, not just one
+        # already playing through the speakers. Words said after this call get
+        # a new token and are unaffected.
+        with self._speech_lock:
+            self._cancel_through = self._utterance
         while not self._queue.empty():
             try:
                 self._queue.get_nowait()
@@ -159,12 +172,21 @@ class Speaker:
             sd.stop()
         except Exception:
             pass
+        # The Windows fallback speaks asynchronously so it can be purged too.
+        voice = self._sapi_voice
+        if voice is not None:
+            try:
+                voice.Speak("", 3)  # async + purge the current utterance
+            except Exception:
+                pass
         self.speaking.clear()
 
     def shutdown(self) -> None:
         self._stop.set()
-        self._queue.put(None)
+        # Purge queued speech first, then wake the worker so Stop cannot drain
+        # the sentinel and leave an idle worker blocked on queue.get().
         self.stop_speaking()
+        self._queue.put(None)
 
     def ensure_voice(self) -> tuple[bool, str]:
         if not piper_available():
@@ -182,19 +204,19 @@ class Speaker:
             item = self._queue.get()
             if item is None:
                 break
-            text, blocking = item
+            text, blocking, token = item
             try:
-                self._speak(text)
+                self._speak(text, token)
             except PiperUnavailable:
                 log.info("Piper is not installed; using the Windows voice")
                 try:
-                    self._speak_sapi(text)
+                    self._speak_sapi(text, token)
                 except Exception:
                     log.exception("Windows voice also failed")
             except Exception:
                 log.exception("Piper speech failed; using the Windows voice")
                 try:
-                    self._speak_sapi(text)
+                    self._speak_sapi(text, token)
                 except Exception:
                     log.exception("Windows voice also failed")
             finally:
@@ -206,9 +228,13 @@ class Speaker:
                         pass
                 self._queue.task_done()
 
-    def _speak(self, text: str) -> None:
+    def _cancelled(self, token: int) -> bool:
+        with self._speech_lock:
+            return token <= self._cancel_through
+
+    def _speak(self, text: str, token: int = 0) -> None:
         audio, samplerate = self._synthesize_cached(text)
-        if audio.size == 0:
+        if self._cancelled(token) or self._stop.is_set() or audio.size == 0:
             return
         self.speaking.set()
         if self.on_state:
@@ -218,23 +244,37 @@ class Speaker:
             samplerate,
             device=resolve_device(self.config.get("output_device", ""), "output"),
         )
+        if self._cancelled(token):
+            sd.stop()
         sd.wait()
-        if self._stop.is_set():
+
+    def _speak_sapi(self, text: str, token: int = 0) -> None:
+        if self._cancelled(token) or self._stop.is_set():
             return
-
-    def _sapi(self, text: str) -> None:
-        self._speak_sapi(text)
-
-    def _speak_sapi(self, text: str) -> None:
         self.speaking.set()
         if self.on_state:
             self.on_state("speaking")
         import win32com.client
 
         voice = win32com.client.Dispatch("SAPI.SpVoice")
+        self._sapi_voice = voice
         voice.Rate = 0
-        voice.Speak(text)
-        self.speaking.clear()
+        try:
+            if self._cancelled(token):
+                return
+            voice.Speak(text, 1)  # SVSFlagsAsync; Stop can purge it
+            if self._cancelled(token):
+                voice.Speak("", 3)
+                return
+            while (
+                not self._stop.is_set()
+                and self.speaking.is_set()
+                and voice.Status.RunningState != 1
+            ):
+                time.sleep(0.05)
+        finally:
+            self._sapi_voice = None
+            self.speaking.clear()
         if self.on_state:
             self.on_state("idle")
 

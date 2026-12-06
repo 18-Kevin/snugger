@@ -2,22 +2,37 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from . import icons
+from .markdown import (
+    extract_code_blocks,
+    friendly_user_text,
+    has_code,
+    render_markdown,
+)
 from .theme import PALETTE, display_font, kicker_font, shadow
 
 
@@ -51,6 +66,8 @@ class PillButton(QPushButton):
         self.setProperty("variant", variant)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(34)
+        if text:
+            self.setAccessibleName(text)
         if icon_name:
             color = (
                 PALETTE["card"]
@@ -78,6 +95,8 @@ class IconButton(QPushButton):
         self.setIcon(icons.icon(icon_name, color or PALETTE["muted"], 18))
         self.setIconSize(QSize(18, 18))
         self.setToolTip(tooltip)
+        if tooltip:
+            self.setAccessibleName(tooltip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
 
@@ -89,6 +108,7 @@ class NavButton(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setIconSize(QSize(18, 18))
         self.setMinimumHeight(38)
+        self.setAccessibleName(text)
         self._icon_name = icon_name
         self.toggled.connect(self._sync_icon)
         self._sync_icon(False)
@@ -104,6 +124,7 @@ class ToggleSwitch(QAbstractButton):
         self.setCheckable(True)
         self.setChecked(checked)
         self.setFixedSize(46, 26)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._offset = 1.0 if checked else 0.0
         self._animation = QVariantAnimation(self)
@@ -122,6 +143,14 @@ class ToggleSwitch(QAbstractButton):
         self._animation.setEndValue(1.0 if checked else 0.0)
         self._animation.start()
 
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self.update()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -132,6 +161,12 @@ class ToggleSwitch(QAbstractButton):
         x = 3 + self._offset * (self.width() - 26)
         painter.setBrush(QColor(PALETTE["card"]))
         painter.drawEllipse(QRectF(x, 4, 18, 18))
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(PALETTE["ink"]), 1.6))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(
+                QRectF(1, 1, self.width() - 2, self.height() - 2), 12, 12
+            )
         painter.end()
 
 
@@ -145,6 +180,14 @@ class RoundCheck(QAbstractButton):
 
     def sizeHint(self) -> QSize:
         return QSize(22, 22)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self.update()
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -171,6 +214,10 @@ class RoundCheck(QAbstractButton):
             painter.setPen(QPen(QColor(PALETTE["line_strong"]), 1.5))
             painter.setBrush(QColor(PALETTE["card"]))
             painter.drawEllipse(rect)
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(PALETTE["accent"]), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QRectF(1, 1, 20, 20))
         painter.end()
 
 
@@ -338,14 +385,25 @@ class Meter(QWidget):
 
 
 class ChatBubble(QWidget):
+    edit_requested = Signal(int)
+    branch_requested = Signal(int)
+
     def __init__(
         self,
         role: str,
         text: str,
         timestamp: str = "",
+        meta: str = "",
+        message_id: int = 0,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.message_id = int(message_id or 0)
+        self._role = role
+        self._raw_text = text or ""
+        self._actions_widget: QWidget | None = None
+        self._edit_button: QPushButton | None = None
+        self._branch_button: QPushButton | None = None
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 3, 0, 3)
         outer.setSpacing(10)
@@ -364,12 +422,37 @@ class ChatBubble(QWidget):
             speaker.setFont(kicker_font())
             inner.addWidget(speaker)
 
-        label = QLabel(text)
+        label = QLabel()
         label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        label.setTextFormat(
+            Qt.TextFormat.PlainText
+            if role == "user"
+            else Qt.TextFormat.RichText
+        )
+        label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | (
+                Qt.TextInteractionFlag.LinksAccessibleByMouse
+                if role != "user"
+                else Qt.TextInteractionFlag.NoTextInteraction
+            )
+        )
         label.setObjectName("UserBubbleText" if role == "user" else "BubbleText")
         label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        if role != "user":
+            label.setOpenExternalLinks(False)
+            label.linkActivated.connect(self._open_link)
         inner.addWidget(label)
+        self.text_label = label
+        self._render_text()
+
+        if meta:
+            self.meta_label = QLabel(meta)
+            self.meta_label.setObjectName("Tiny")
+            self.meta_label.setWordWrap(True)
+            inner.addWidget(self.meta_label)
+        else:
+            self.meta_label = None
 
         if timestamp:
             time_label = QLabel(timestamp)
@@ -381,6 +464,8 @@ class ChatBubble(QWidget):
             )
             inner.addWidget(time_label)
 
+        self._add_actions(inner, role)
+
         if role == "user":
             outer.addStretch(1)
             outer.addWidget(bubble)
@@ -388,6 +473,123 @@ class ChatBubble(QWidget):
             outer.addWidget(Avatar("s", 28, accent=True), 0, Qt.AlignmentFlag.AlignTop)
             outer.addWidget(bubble)
             outer.addStretch(1)
+
+    def _add_actions(self, inner: QVBoxLayout, role: str) -> None:
+        self._actions_widget = QWidget()
+        actions = QHBoxLayout(self._actions_widget)
+        actions.setContentsMargins(0, 1, 0, 0)
+        actions.setSpacing(12)
+        self._copy_button = self._action_button("Copy")
+        self._copy_button.setToolTip("Copy this message")
+        self._copy_button.clicked.connect(self.copy_text)
+        actions.addWidget(self._copy_button)
+        self._copy_code_button = self._action_button("Copy code")
+        self._copy_code_button.setToolTip("Copy the fenced code in this message")
+        self._copy_code_button.clicked.connect(self.copy_code)
+        actions.addWidget(self._copy_code_button)
+        if role == "user":
+            self._edit_button = self._action_button("Edit")
+            self._edit_button.clicked.connect(
+                lambda _checked=False: self.edit_requested.emit(self.message_id)
+            )
+            actions.addWidget(self._edit_button)
+        self._branch_button = self._action_button("Branch")
+        self._branch_button.clicked.connect(
+            lambda _checked=False: self.branch_requested.emit(self.message_id)
+        )
+        actions.addWidget(self._branch_button)
+        actions.addStretch(1)
+        inner.addWidget(self._actions_widget)
+        self._sync_action_visibility()
+
+    def _sync_action_visibility(self) -> None:
+        stored = bool(self.message_id)
+        if self._edit_button is not None:
+            self._edit_button.setVisible(stored)
+        if self._branch_button is not None:
+            self._branch_button.setVisible(stored)
+        if hasattr(self, "_copy_code_button"):
+            self._copy_code_button.setVisible(has_code(self._raw_text))
+
+    def set_message_id(self, message_id: int) -> None:
+        """Attach actions once the stored row id is known."""
+        if not message_id:
+            return
+        self.message_id = int(message_id)
+        self._sync_action_visibility()
+
+    @property
+    def raw_text(self) -> str:
+        return self._raw_text
+
+    def append_text(self, text: str) -> None:
+        self._raw_text += text
+        self._render_text()
+
+    def set_text(self, text: str) -> None:
+        self._raw_text = text or ""
+        self._render_text()
+
+    def _render_text(self) -> None:
+        if self._role == "user":
+            self.text_label.setText(friendly_user_text(self._raw_text) or "…")
+        else:
+            self.text_label.setText(render_markdown(self._raw_text) or "…")
+        if hasattr(self, "_copy_code_button"):
+            self._sync_action_visibility()
+
+    def refresh_theme(self) -> None:
+        self._render_text()
+        for button in (
+            getattr(self, "_copy_button", None),
+            getattr(self, "_copy_code_button", None),
+            self._edit_button,
+            self._branch_button,
+        ):
+            if button is not None:
+                self._style_action_button(button)
+
+    def copy_text(self) -> None:
+        text = (
+            friendly_user_text(self._raw_text)
+            if self._role == "user"
+            else self._raw_text
+        )
+        QApplication.clipboard().setText(text)
+        self._flash(self._copy_button, "Copied")
+
+    def copy_code(self) -> None:
+        blocks = extract_code_blocks(self._raw_text)
+        text = "\n\n".join(code for _language, code in blocks)
+        if not text:
+            return
+        QApplication.clipboard().setText(text)
+        self._flash(self._copy_code_button, "Copied")
+
+    def _flash(self, button: QPushButton, message: str) -> None:
+        original = button.text()
+        button.setText(message)
+        QTimer.singleShot(1400, lambda: button.setText(original))
+
+    def _open_link(self, url: str) -> None:
+        target = QUrl(url)
+        if target.scheme().lower() not in {"http", "https", "mailto"}:
+            return
+        QDesktopServices.openUrl(target)
+
+    def _action_button(self, text: str) -> QPushButton:
+        button = QPushButton(text)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFixedHeight(20)
+        self._style_action_button(button)
+        return button
+
+    def _style_action_button(self, button: QPushButton) -> None:
+        button.setStyleSheet(
+            f"QPushButton {{ border: none; background: transparent; padding: 0; "
+            f"color: {PALETTE['muted']}; font-size: 11px; text-align: left; }}"
+            f"QPushButton:hover {{ color: {PALETTE['accent_dark']}; }}"
+        )
 
 
 class TypingIndicator(QWidget):
@@ -531,12 +733,30 @@ class ConfirmDialog(QDialog):
         layout.setSpacing(12)
 
         heading = QLabel(title)
+        heading.setTextFormat(Qt.TextFormat.PlainText)
         heading.setFont(display_font(20))
         heading.setWordWrap(True)
+
+        # The confirmation body must show literal text, not interpret an email
+        # or file name as HTML. Long messages scroll; they are never shortened.
         body = QLabel(detail)
         body.setObjectName("Muted")
+        body.setTextFormat(Qt.TextFormat.PlainText)
         body.setWordWrap(True)
-        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        body.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.body_label = body
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        scroll.setMinimumHeight(120)
+        scroll.setMaximumHeight(380)
+        self.detail_scroll = scroll
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -549,7 +769,7 @@ class ConfirmDialog(QDialog):
         buttons.addWidget(allow)
 
         layout.addWidget(heading)
-        layout.addWidget(body)
+        layout.addWidget(scroll)
         layout.addSpacing(4)
         layout.addLayout(buttons)
 

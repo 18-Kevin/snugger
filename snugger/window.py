@@ -7,7 +7,7 @@ import re
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,7 +36,9 @@ from .startup import set_autostart as apply_autostart
 from .store import Store
 from .tools import ToolRegistry
 from .ui import icons
+from .ui.floating import FloatingAssistant
 from .ui.onboarding import Onboarding
+from .ui.pages.activity import ActivityPage
 from .ui.pages.calendar import CalendarPage
 from .ui.pages.chat import ChatPage
 from .ui.pages.files import FilesPage
@@ -45,7 +47,17 @@ from .ui.pages.mail import MailPage
 from .ui.pages.settings import SettingsPage
 from .ui.pages.tasks import TasksPage
 from .ui.search_palette import SearchPalette
-from .ui.theme import PALETTE, apply_app_font, display_font, kicker_font, stylesheet
+from .ui.theme import (
+    PALETTE,
+    apply_app_font,
+    apply_app_palette,
+    current_theme,
+    display_font,
+    kicker_font,
+    normalise_theme,
+    set_theme,
+    stylesheet,
+)
 from .ui.widgets import ConfirmDialog, NavButton, PillButton, Toast
 from .voice import Speaker, VoiceService
 
@@ -58,6 +70,7 @@ PAGES = (
     ("mail", "Inbox", "mail"),
     ("calendar", "Calendar", "calendar"),
     ("files", "Files and media", "folder"),
+    ("activity", "Activity", "activity"),
 )
 
 
@@ -65,6 +78,8 @@ class Bridge(QObject):
     voice_state = Signal(str)
     speech_state = Signal(str)
     transcript = Signal(str)
+    partial = Signal(str)
+    level = Signal(float)
     wake = Signal()
     voice_error = Signal(str)
     status = Signal(str)
@@ -94,14 +109,26 @@ class MainWindow(QMainWindow):
         self._tray_hint_shown = False
         self._voice_state = "idle"
         self._speech_state = "idle"
+        self._partial_text = ""
+        self._followup_pending = False
+        self._followup_count = 0
+        self.floating: FloatingAssistant | None = None
+        self.floating_action: QAction | None = None
         self._onboarding: Onboarding | None = None
+        self._rebuilding = False
 
+        set_theme(str(config.get("theme", "paper")))
         apply_app_font()
+        apply_app_palette()
         self.setWindowTitle("Snugger")
         self.setMinimumSize(1080, 700)
         self.resize(1240, 800)
         self.setWindowIcon(icons.app_icon())
-        self.setStyleSheet(stylesheet())
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(stylesheet())
+        else:
+            self.setStyleSheet(stylesheet())
 
         self.bridge = Bridge(self)
         self._connect_bridge()
@@ -121,6 +148,8 @@ class MainWindow(QMainWindow):
             on_transcript=self.bridge.transcript.emit,
             on_error=self.bridge.voice_error.emit,
             on_status=self.bridge.status.emit,
+            on_partial=self.bridge.partial.emit,
+            on_level=self.bridge.level.emit,
         )
         self.scheduler = Scheduler(
             store,
@@ -141,6 +170,8 @@ class MainWindow(QMainWindow):
         self.bridge.voice_state.connect(self._on_voice_state)
         self.bridge.speech_state.connect(self._on_speech_state)
         self.bridge.transcript.connect(self._on_transcript)
+        self.bridge.partial.connect(self._on_partial)
+        self.bridge.level.connect(self._on_voice_level)
         self.bridge.wake.connect(self._on_wake)
         self.bridge.voice_error.connect(self._on_voice_error)
         self.bridge.status.connect(self._on_status)
@@ -159,13 +190,15 @@ class MainWindow(QMainWindow):
         shell.addWidget(self._build_sidebar())
 
         self.stack = QStackedWidget()
+        defer_files_scan = bool(getattr(self, "_rebuilding", False))
         self.pages = {
             "home": HomePage(self),
             "chat": ChatPage(self),
             "tasks": TasksPage(self),
             "mail": MailPage(self),
             "calendar": CalendarPage(self),
-            "files": FilesPage(self),
+            "files": FilesPage(self, defer_scan=defer_files_scan),
+            "activity": ActivityPage(self),
             "settings": SettingsPage(self),
         }
         for page in self.pages.values():
@@ -175,6 +208,120 @@ class MainWindow(QMainWindow):
 
         self.toast = Toast(self)
         self.show_page("home")
+
+    def apply_theme(self, name: str) -> bool:
+        """Switch the palette and redraw the window without a restart.
+
+        Inline colours and generated icons are captured when a widget is
+        created, so a live switch rebuilds the page shell rather than leaving
+        half the window in the old palette. The active conversation, draft,
+        attachments and temporary history are carried across.
+        """
+        key = normalise_theme(name)
+        if self._rebuilding:
+            return False
+        chat = self.pages.get("chat") if hasattr(self, "pages") else None
+        if chat is not None and getattr(chat, "busy", False):
+            self.notify(
+                "Theme",
+                "Finish or stop the current reply before changing the theme.",
+            )
+            return False
+        if key == current_theme():
+            self.config.set("theme", key)
+            return True
+
+        page = self.current_page
+        temporary = bool(getattr(chat, "_temporary", False)) if chat else False
+        temporary_rows: list[dict] = []
+        if temporary:
+            temporary_rows = self.assistant.ephemeral_messages()
+        draft = chat.input.toPlainText() if chat else ""
+        attachments = list(getattr(chat, "_attachments", [])) if chat else []
+        floating_visible = self.floating is not None and self.floating.isVisible()
+
+        if self.floating is not None:
+            self.floating.hide()
+            self.floating.deleteLater()
+            self.floating = None
+
+        files_page = self.pages.get("files") if hasattr(self, "pages") else None
+        if files_page is not None:
+            files_page.prepare_for_removal()
+
+        self._rebuilding = True
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            old_root = self.takeCentralWidget()
+            if old_root is not None:
+                old_root.setParent(None)
+                old_root.deleteLater()
+            if getattr(self, "toast", None) is not None:
+                self.toast.hide()
+                self.toast.setParent(None)
+                self.toast.deleteLater()
+                self.toast = None
+            self.pages = {}
+
+            set_theme(key)
+            self.config.set("theme", key)
+            apply_app_palette()
+            app = QApplication.instance()
+            if app is not None:
+                # Delete the old shell before restyling so Qt only polishes
+                # the new widgets once. Restyling the live tree first takes
+                # several seconds on a page-heavy window.
+                QApplication.sendPostedEvents(
+                    None, QEvent.Type.DeferredDelete
+                )
+                app.setStyleSheet(stylesheet())
+            else:
+                self.setStyleSheet(stylesheet())
+
+            self._build_ui()
+            restored = self.pages.get("chat")
+            if restored is not None:
+                if temporary:
+                    restored.load_ephemeral(temporary_rows)
+                if draft:
+                    restored.input.setPlainText(draft)
+                    restored._resize_input()
+                if attachments:
+                    restored._attachments = list(attachments)
+                    restored._refresh_attachments()
+            self.show_page(page)
+        finally:
+            self._rebuilding = False
+            QApplication.restoreOverrideCursor()
+
+        if floating_visible:
+            self.show_floating_assistant()
+        self.notify("Theme", f"{key.title()} is now on.")
+        return True
+
+    def toggle_theme(self) -> None:
+        self.apply_theme(
+            "midnight" if current_theme() == "paper" else "paper"
+        )
+
+    def new_conversation(self) -> None:
+        chat = self.pages.get("chat")
+        if chat is None:
+            return
+        if chat.busy:
+            self.notify("One moment", "Snugger is still working on the last reply.")
+            return
+        self.show_page("chat")
+        chat.new_chat()
+
+    def _escape(self) -> None:
+        """Stop speech or a running reply without closing the window."""
+        if self._speech_state == "speaking":
+            self.stop_speaking()
+            return
+        chat = self.pages.get("chat")
+        if chat is not None and chat.busy and self.current_page == "chat":
+            chat.stop_reply()
 
     def _build_sidebar(self) -> QWidget:
         sidebar = QFrame()
@@ -213,6 +360,10 @@ class MainWindow(QMainWindow):
         search_button.setToolTip("Search pages, tasks, mail, notes, files and actions (Ctrl+K)")
         search_button.clicked.connect(self.open_search)
         layout.addWidget(search_button)
+        conversations_button = PillButton("Conversations", "chat", "ghost")
+        conversations_button.setToolTip("Open, rename, branch or export a conversation")
+        conversations_button.clicked.connect(self.open_conversations)
+        layout.addWidget(conversations_button)
         layout.addSpacing(8)
 
         self.nav_group = QButtonGroup(self)
@@ -289,12 +440,24 @@ class MainWindow(QMainWindow):
         search_action.triggered.connect(self.open_search)
         menu.addAction(search_action)
 
+        conversations_action = QAction("Conversations…", self)
+        conversations_action.triggered.connect(self.open_conversations)
+        menu.addAction(conversations_action)
+
         menu.addSeparator()
         self.wake_action = QAction("Listen for “Hey Snugger”", self)
         self.wake_action.setCheckable(True)
         self.wake_action.setChecked(bool(self.config.get("wake_enabled", True)))
         self.wake_action.triggered.connect(self.set_wake_enabled)
         menu.addAction(self.wake_action)
+
+        self.floating_action = QAction("Floating assistant", self)
+        self.floating_action.setCheckable(True)
+        self.floating_action.setChecked(
+            bool(self.config.get("show_floating_assistant", False))
+        )
+        self.floating_action.triggered.connect(self.set_floating_assistant_visible)
+        menu.addAction(self.floating_action)
 
         menu.addSeparator()
         quit_action = QAction("Quit Snugger", self)
@@ -309,6 +472,20 @@ class MainWindow(QMainWindow):
         self.hotkey = GlobalHotkey(self.listen_now)
         self._search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         self._search_shortcut.activated.connect(self.open_search)
+        self._float_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Space"), self)
+        self._float_shortcut.activated.connect(self.toggle_floating_assistant)
+        self._new_shortcut = QShortcut(QKeySequence("Ctrl+N"), self)
+        self._new_shortcut.activated.connect(self.new_conversation)
+        self._settings_shortcut = QShortcut(QKeySequence("Ctrl+,"), self)
+        self._settings_shortcut.activated.connect(
+            lambda: self.show_page("settings")
+        )
+        self._activity_shortcut = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
+        self._activity_shortcut.activated.connect(
+            lambda: self.show_page("activity")
+        )
+        self._escape_shortcut = QShortcut(QKeySequence("Escape"), self)
+        self._escape_shortcut.activated.connect(self._escape)
         if os.environ.get("SNUGGER_NO_HOTKEY") == "1":
             self._shortcut = QShortcut(QKeySequence("Ctrl+Space"), self)
             self._shortcut.activated.connect(self.listen_now)
@@ -352,6 +529,8 @@ class MainWindow(QMainWindow):
             self.voice.set_enabled(False)
         self.scheduler.start()
         self._refresh_pages("all")
+        if bool(self.config.get("show_floating_assistant", False)):
+            QTimer.singleShot(0, self.show_floating_assistant)
 
     def quit(self) -> None:
         if self._cleaned:
@@ -376,6 +555,10 @@ class MainWindow(QMainWindow):
             pass
         if self.tray is not None:
             self.tray.hide()
+        if self.floating is not None:
+            self.floating.hide()
+            self.floating.deleteLater()
+            self.floating = None
         try:
             self.store.close()
         except Exception:
@@ -437,17 +620,26 @@ class MainWindow(QMainWindow):
                 page.refresh()
             elif name == "files":
                 page.refresh()
+            elif name == "activity":
+                page.refresh()
             elif name == "home":
                 page.refresh()
         except Exception:
             log.exception("Could not refresh page %s", name)
 
-    def send_to_chat(self, text: str) -> None:
+    def send_to_chat(
+        self,
+        text: str,
+        *,
+        spoken: bool = False,
+        show: bool = True,
+    ) -> None:
         text = (text or "").strip()
         if not text:
             return
-        self.show_page("chat")
-        self.pages["chat"].submit_voice(text)
+        if show:
+            self.show_page("chat")
+        self.pages["chat"].submit_voice(text, spoken=spoken)
 
     def open_search(self) -> None:
         if getattr(self, "_search_open", False):
@@ -457,6 +649,14 @@ class MainWindow(QMainWindow):
             SearchPalette(self).exec()
         finally:
             self._search_open = False
+
+    def open_conversations(self) -> None:
+        self.show_page("chat")
+        self.pages["chat"].open_conversations()
+
+    def open_conversation(self, conversation_id: int) -> None:
+        self.show_page("chat")
+        self.pages["chat"].load_conversation(int(conversation_id))
 
     def open_provider_settings(self) -> None:
         self.show_page("settings")
@@ -476,24 +676,41 @@ class MainWindow(QMainWindow):
         ):
             self.bring_forward()
 
+    def open_activity(self) -> None:
+        self.show_page("activity")
+
     # ------------------------------------------------------------------- voice
 
-    def listen_now(self) -> None:
-        if self.speaker.speaking.is_set():
-            self.speaker.stop_speaking()
-        if not self.isVisible():
+    def _surface_assistant(self) -> bool:
+        """Bring the compact assistant forward when it is in use.
+
+        Returns True when the floating window handled the interaction, so the
+        main window can stay in the background.
+        """
+        if self.floating is not None and self.floating.isVisible():
+            self.floating.present()
+            return True
+        if not self.isVisible() or self.isMinimized():
             self.bring_forward()
         if self.current_page != "chat":
             self.show_page("chat")
+        return False
+
+    def listen_now(self) -> None:
+        if self.speaker.speaking.is_set():
+            self.stop_speaking()
+        floating = self._surface_assistant()
+        self.cancel_voice_followup(reset_count=True)
         self.voice.request_listen()
-        if self.isVisible():
+        if not floating and self.isVisible():
             self.toast.show_message("Listening", "Go ahead. I'm recording.", 2400)
 
     def _on_wake(self) -> None:
-        self.bring_forward()
-        if self.current_page != "chat":
-            self.show_page("chat")
-        self.toast.show_message("I'm here", "Listening for your request.", 2400)
+        self._followup_count = 0
+        self._partial_text = ""
+        floating = self._surface_assistant()
+        if not floating:
+            self.toast.show_message("I'm here", "Listening for your request.", 2400)
 
     def _on_transcript(self, text: str) -> None:
         text = re.sub(
@@ -504,10 +721,51 @@ class MainWindow(QMainWindow):
         ).strip()
         if not text:
             return
-        self.send_to_chat(text)
+        if self.pages["chat"].busy:
+            message = "One moment — I'm still working on the last request."
+            self.notify_floating_reply(message)
+            self._show_notification("Still working", message)
+            return
+        self._partial_text = ""
+        show = not (self.floating is not None and self.floating.isVisible())
+        self.send_to_chat(text, spoken=True, show=show)
+
+    def _on_partial(self, text: str) -> None:
+        text = (text or "").strip()
+        if text and self._voice_state != "listening":
+            # A late partial from a worker that finished after capture ended
+            # must not reopen the "Listening" status.
+            return
+        self._partial_text = text
+        try:
+            self.pages["chat"].set_partial(self._partial_text)
+            self.pages["home"].set_partial(self._partial_text)
+        except Exception:
+            pass
+        if self.floating is not None:
+            self.floating.set_partial(self._partial_text)
+        if self._voice_state == "listening":
+            self._update_mic_display()
+
+    def _on_voice_level(self, level: float) -> None:
+        try:
+            self.pages["chat"].set_voice_level(float(level))
+        except Exception:
+            pass
+        if self.floating is not None:
+            self.floating.set_voice_level(float(level))
 
     def _on_voice_error(self, message: str) -> None:
         log.warning("Voice error: %s", message)
+        self._voice_state = "error"
+        self._update_mic_display()
+        try:
+            self.pages["home"].set_voice_state("error")
+            self.pages["chat"].set_voice_state("error")
+        except Exception:
+            pass
+        if self.floating is not None:
+            self.floating.set_voice_state("error")
         self._show_notification("Microphone", message)
 
     def _on_status(self, message: str) -> None:
@@ -521,16 +779,31 @@ class MainWindow(QMainWindow):
 
     def _on_voice_state(self, state: str) -> None:
         self._voice_state = state
+        if state == "listening":
+            self._partial_text = ""
         self._update_mic_display()
         try:
             self.pages["home"].set_voice_state(state)
             self.pages["chat"].set_voice_state(state)
         except Exception:
             pass
+        if self.floating is not None:
+            self.floating.set_voice_state(state)
+            if state != "listening":
+                self.floating.set_partial("")
 
     def _on_speech_state(self, state: str) -> None:
         self._speech_state = state
         self._update_mic_display()
+        try:
+            self.pages["home"].set_speech_state(state)
+            self.pages["chat"].set_speech_state(state)
+        except Exception:
+            pass
+        if self.floating is not None:
+            self.floating.set_speech_state(state)
+        if state == "idle" and self._followup_pending:
+            QTimer.singleShot(320, self._start_voice_followup)
 
     def _update_mic_display(self) -> None:
         enabled = bool(self.config.get("wake_enabled", True))
@@ -538,6 +811,14 @@ class MainWindow(QMainWindow):
             title, hint, color = "Speaking", "Tap the mic to interrupt.", PALETTE["accent"]
         elif self._voice_state == "listening":
             title, hint, color = "Listening now", "Go ahead — I'm recording.", PALETTE["sage"]
+            if self._partial_text:
+                hint = f"“{self._partial_text[-70:]}”"
+        elif self._voice_state == "error":
+            title, hint, color = (
+                "Microphone unavailable",
+                "Check the microphone in Settings.",
+                PALETTE["danger"],
+            )
         elif self._voice_state == "off" or not enabled:
             title, hint, color = "Microphone off", "Ctrl+Space to talk.", PALETTE["muted"]
         else:
@@ -548,10 +829,102 @@ class MainWindow(QMainWindow):
             f"background: {color}; border-radius: 4px;"
         )
 
+    def apply_voice_settings(self) -> None:
+        """Apply changed sensitivity, noise, device and follow-up settings."""
+        self.voice.apply_settings()
+        if self._services_started and bool(self.config.get("wake_enabled", True)):
+            self.voice.start()
+        if not bool(self.config.get("voice_followup", False)):
+            self.cancel_voice_followup()
+        try:
+            self.pages["settings"].refresh()
+        except Exception:
+            pass
+
+    def cancel_voice_followup(self, reset_count: bool = False) -> None:
+        self._followup_pending = False
+        if reset_count:
+            self._followup_count = 0
+
+    def arm_voice_followup(self, speaking: bool) -> None:
+        """Allow one more spoken turn after a spoken answer.
+
+        The microphone only reopens when the speaker has finished, so Snugger
+        does not transcribe its own voice. A short cap prevents a runaway loop.
+        """
+        if not bool(self.config.get("voice_followup", False)):
+            return
+        if self._followup_count >= 8:
+            return
+        self._followup_pending = True
+        if not speaking:
+            QTimer.singleShot(450, self._start_voice_followup)
+
+    def _start_voice_followup(self) -> None:
+        if not self._followup_pending:
+            return
+        self._followup_pending = False
+        if not bool(self.config.get("voice_followup", False)):
+            return
+        if self._voice_state in {"listening", "error"}:
+            return
+        if self._speech_state == "speaking":
+            self._followup_pending = True
+            return
+        if self._followup_count >= 8:
+            return
+        self._followup_count += 1
+        self.voice.request_listen()
+
+    def notify_floating_reply(self, text: str) -> None:
+        if self.floating is not None:
+            self.floating.show_reply(text)
+
+    def toggle_floating_assistant(self) -> None:
+        if self.floating is not None and self.floating.isVisible():
+            self.hide_floating_assistant()
+        else:
+            self.show_floating_assistant()
+
+    def show_floating_assistant(self) -> None:
+        if self.floating is None:
+            self.floating = FloatingAssistant(self)
+            self.floating.closed.connect(self._on_floating_closed)
+        self.floating.present()
+        self.config.set("show_floating_assistant", True)
+        if self.floating_action is not None:
+            self.floating_action.blockSignals(True)
+            self.floating_action.setChecked(True)
+            self.floating_action.blockSignals(False)
+
+    def hide_floating_assistant(self) -> None:
+        if self.floating is not None:
+            self.floating.hide()
+        self.config.set("show_floating_assistant", False)
+        if self.floating_action is not None:
+            self.floating_action.blockSignals(True)
+            self.floating_action.setChecked(False)
+            self.floating_action.blockSignals(False)
+
+    def set_floating_assistant_visible(self, visible: bool) -> None:
+        if visible:
+            self.show_floating_assistant()
+        else:
+            self.hide_floating_assistant()
+
+    def _on_floating_closed(self) -> None:
+        self.config.set("show_floating_assistant", False)
+        if self.floating_action is not None:
+            self.floating_action.blockSignals(True)
+            self.floating_action.setChecked(False)
+            self.floating_action.blockSignals(False)
+
     def set_wake_enabled(self, enabled: bool) -> None:
         enabled = bool(enabled)
         self.config.set("wake_enabled", enabled)
         self.voice.set_enabled(enabled)
+        if not enabled:
+            self.cancel_voice_followup(reset_count=True)
         if enabled and self._services_started:
             self.voice.start()
             self.voice.preload()
@@ -569,6 +942,11 @@ class MainWindow(QMainWindow):
     def speak(self, text: str) -> None:
         if bool(self.config.get("speak_replies", True)):
             self.speaker.say(text)
+
+    def stop_speaking(self) -> None:
+        """Stop audible speech and end the spoken follow-up chain."""
+        self.cancel_voice_followup(reset_count=True)
+        self.speaker.stop_speaking()
 
     def notify(self, title: str, body: str) -> None:
         if QThread.currentThread() != self.thread():
@@ -633,6 +1011,10 @@ class MainWindow(QMainWindow):
             targets.append(pages.get("calendar"))
         if kind in {"all", "mail"}:
             targets.append(pages.get("mail"))
+        if kind in {"all", "files"}:
+            targets.append(pages.get("files"))
+        if kind in {"all", "activity"}:
+            targets.append(pages.get("activity"))
         if kind in {"all", "settings"}:
             targets.append(pages.get("settings"))
         for page in targets:
