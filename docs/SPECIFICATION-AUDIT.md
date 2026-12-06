@@ -75,3 +75,16 @@ support explicit lists of numbers and separate sample and population
 definitions. Polynomial graphing runs locally with editable bounds and
 PNG export. General symbolic algebra, non-polynomial calculus, statistics
 over attached datasets, and equations rendered as typeset math remain open.
+
+## Website projects
+
+The planner defines a file manifest and testable acceptance checks. The
+builder generates the files, and a separate reviewer checks the result. Auto
+routing can choose a different connected provider for review. Local structural
+or acceptance failures go back to the builder before model review. A run can
+make one repair, and saved checkpoints allow continuation after interruption.
+
+The first project format is a standalone static website. Users can inspect
+individual files in the editor and export the accepted bundle with checksums.
+Runtime browser tests, repository-aware projects, parallel specialist work,
+and general execution environments remain open.

@@ -22,6 +22,7 @@ from .reviewed_draft import is_reviewed_draft, run_reviewed_draft
 from .safety import SafetyGate
 from .store import Store
 from .tools.base import ToolContext, ToolRegistry
+from .website_build import run_website_build, website_request
 
 log = get_logger("snugger.assistant")
 
@@ -326,6 +327,11 @@ Things you already know about the person:
                     meta = "Public web sources"
             elif is_reviewed_draft(text):
                 reply, meta = run_reviewed_draft(
+                    text, self.store, self.llm, conversation_id,
+                    ctx.stop_event, on_status,
+                )
+            elif website_request(text):
+                reply, meta = run_website_build(
                     text, self.store, self.llm, conversation_id,
                     ctx.stop_event, on_status,
                 )

@@ -25,6 +25,11 @@ steps.
 
 ## What it can do
 
+- **Build a static website** — choose **+ → Build a website** in a saved chat.
+  A planner defines the files and acceptance checks, a builder creates the
+  site, and a reviewer checks it. Snugger can make one repair and resume from
+  a saved stage if interrupted. Inspect files in the artifact editor or
+  export the checked site as a ZIP with SHA-256 checksums.
 - **Research with sources** — choose **+ → Research with sources** or type
   “Research with sources: [topic]”. Snugger searches the public web and
   returns clickable sources, with separate labels for page excerpts and

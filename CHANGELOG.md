@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.5-dev
+
+- Added a saved-chat website workflow with separate planning, building and
+  review passes. Auto routing can assign review to another configured provider.
+- Added local verification of a site's structure, bundled references, and
+  planned text and section checks. The workflow repairs once when a check or
+  reviewer finds an issue.
+- Added editor access to website files and a verified ZIP export with checksums.
+
 ## 1.1.4-dev
 
 - Added a direct web research report with clickable sources, page excerpts

@@ -70,6 +70,15 @@ off, the router refuses Gemini, OpenAI, Anthropic and OpenRouter. A local Ollama
 server or a local OpenAI-compatible endpoint can still be used. The setting is
 enforced in `snugger/llm.py`, not just displayed in the interface.
 
+### Website projects
+
+Each website role receives the written brief and the saved project data it
+needs for its own pass. Auto routing can use another permitted provider for
+review. Pin a provider in Settings to keep passes on that provider, or choose
+private mode with a local endpoint. Website checkpoints are stored in the
+active conversation. Deleting the conversation removes its checkpoint.
+Selecting Export writes a copy to the path you choose.
+
 ### Mail
 
 Mail is fetched over TLS with a read-only IMAP mailbox and `BODY.PEEK`, so

@@ -15,7 +15,7 @@ from .paths import DATABASE_FILE
 
 log = get_logger("snugger.store")
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -165,6 +165,19 @@ CREATE TRIGGER IF NOT EXISTS remove_conversation_reviewed_draft
     AFTER DELETE ON conversations
 BEGIN
     DELETE FROM reviewed_drafts WHERE conversation_id = OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS website_builds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL UNIQUE,
+    goal TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT '{}',
+    revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER IF NOT EXISTS remove_conversation_website
+    AFTER DELETE ON conversations
+BEGIN
+    DELETE FROM website_builds WHERE conversation_id = OLD.id;
 END;
 
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(done, due_at);
@@ -1083,6 +1096,30 @@ class Store:
             )
             return result.rowcount > 0
 
+    def start_website_build(self, conversation_id: int, goal: str) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "INSERT OR IGNORE INTO website_builds (conversation_id, goal) "
+                "SELECT id, ? FROM conversations WHERE id = ?",
+                (goal, conversation_id),
+            )
+            return result.rowcount > 0
+
+    def get_website_build(self, conversation_id: int) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM website_builds WHERE conversation_id = ?", (conversation_id,))
+        if row is not None:
+            row["state"] = json.loads(row["state"])
+        return row
+
+    def checkpoint_website_build(self, build_id: int, revision: int, state: dict[str, Any]) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE website_builds SET state = ?, revision = revision + 1 "
+                "WHERE id = ? AND revision = ?",
+                (json.dumps(state, ensure_ascii=False), build_id, revision),
+            )
+            return result.rowcount > 0
+
     # --------------------------------------------------------------- messages
 
     def add_message(
@@ -1155,6 +1192,7 @@ class Store:
         with self._lock:
             self._conn.execute("DELETE FROM messages")
             self._conn.execute("DELETE FROM reviewed_drafts")
+            self._conn.execute("DELETE FROM website_builds")
             self._conn.execute("UPDATE conversations SET summary = ''")
             self._conn.commit()
 

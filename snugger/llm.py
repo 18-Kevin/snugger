@@ -2069,6 +2069,8 @@ class LLMClient:
         *,
         prefer_reasoning: bool = False,
         output_limit: int | None = None,
+        different_from: str = "",
+        attempt_limit: int | None = None,
     ) -> LLMResult:
         if stop_event is not None and stop_event.is_set():
             return LLMResult(cancelled=True, finish_reason="cancelled")
@@ -2076,14 +2078,18 @@ class LLMClient:
         if not providers:
             return LLMResult(error=self._unavailable_error())
         auto = str(self.config.get("llm_provider", DEFAULT_PROVIDER) or "auto").lower() == "auto"
-        if auto and prefer_reasoning:
+        if auto and (prefer_reasoning or different_from):
             providers = sorted(
                 providers,
-                key=lambda provider: not is_reasoning_model(provider, self._model(provider)),
+                key=lambda provider: (
+                    provider == different_from,
+                    prefer_reasoning and not is_reasoning_model(provider, self._model(provider)),
+                ),
             )
         errors: list[str] = []
         last_error: ProviderError | None = None
         emitted = False
+        attempts = 0
 
         def emit(chunk: str) -> None:
             nonlocal emitted
@@ -2092,6 +2098,8 @@ class LLMClient:
                 on_chunk(chunk)
 
         for provider in providers:
+            if attempt_limit is not None and attempts >= attempt_limit:
+                break
             try:
                 self._validate_provider_endpoint(provider)
             except NetworkPolicyError as exc:
@@ -2100,12 +2108,15 @@ class LLMClient:
                 continue
             models = (
                 self._models()
-                if provider == "gemini"
+                if provider == "gemini" and attempt_limit is None
                 else [self._model(provider)]
             )
             for model in models:
+                if attempt_limit is not None and attempts >= attempt_limit:
+                    break
                 if stop_event is not None and stop_event.is_set():
                     return LLMResult(cancelled=True, finish_reason="cancelled")
+                attempts += 1
                 options = self.generation_options(provider, model, history)
                 if output_limit is not None:
                     options.max_output_tokens = min(options.max_output_tokens, output_limit)
