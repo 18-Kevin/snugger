@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from ...calculator import calculate_request
 from ...documents import MAX_FILE_BYTES, SUPPORTED_SUFFIXES
 from ...knownfolders import documents
+from ...polynomial import plot_request
 from ...reviewed_draft import DRAFT_PREFIX, RESUME_REQUEST, is_reviewed_draft
 from ...safety import SafetyError, resolve_read_path
 from ...timeparse import human_when, parse_event_request
@@ -37,6 +38,7 @@ from ..artifacts import ArtifactPanel, code_format
 from ..conversations import ConversationPicker, MessageEditDialog, SummaryDialog
 from ..markdown import extract_code_blocks
 from ..mascot import Mascot
+from ..plot import PolynomialPlot
 from ..theme import PALETTE, display_font
 from ..utils import clear_layout
 from ..widgets import (
@@ -586,6 +588,10 @@ class ChatPage(QWidget):
         if self._attachments and is_reviewed_draft(message):
             self.status_label.setText("Reviewed drafting uses the written request. Remove its attachments to continue.")
             return
+        plot = plot_request(message) if not self._attachments else None
+        if plot is not None:
+            self._open_plot(*plot)
+            return
         event = parse_event_request(message) if not self._attachments else None
         if event is not None:
             self._open_schedule(*event, prompt=message)
@@ -620,6 +626,7 @@ class ChatPage(QWidget):
         menu = QMenu(self.tools_button)
         menu.addAction("Attach a document…", self.attach_file).setEnabled(not self._busy)
         menu.addAction("Schedule an event…", lambda: self._open_schedule()).setEnabled(not self._busy)
+        menu.addAction("Plot a polynomial…", lambda: self._open_plot()).setEnabled(not self._busy)
         menu.addAction("Open artifacts", lambda: self.artifacts.open_panel()).setEnabled(not self._temporary)
         menu.addAction("New artifact…", lambda: self.artifacts.create()).setEnabled(not self._temporary)
         menu.addAction("Plan, draft, and review", self._start_reviewed_draft).setEnabled(not self._busy)
@@ -645,6 +652,11 @@ class ChatPage(QWidget):
             panels.addAction(label, lambda key=name: self.window.show_page(key))
         menu.exec(self.tools_button.mapToGlobal(self.tools_button.rect().bottomLeft()))
         menu.deleteLater()
+
+    def _open_plot(self, *values: str) -> None:
+        dialog = PolynomialPlot(self, *values)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     def _start_reviewed_draft(self) -> None:
         draft = self.input.toPlainText().strip()

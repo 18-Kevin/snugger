@@ -38,9 +38,10 @@ steps.
 - **Calendar** — a local month view with a day agenda. Try “Schedule my
   mathematics class tomorrow” in chat to review an editable draft. Select
   **Save to calendar** to add it to the local calendar.
-- **Offline calculations** — type an expression such as “What is 84 / 7?”
-  directly in chat. The calculator supports exact arithmetic, parentheses,
-  and small integer powers.
+- **Offline math** — use chat for arithmetic, polynomial calculus, or
+  statistics over a comma-separated list. Try “Integrate x^2 from 0 to 3” or
+  “Sample variance of 1, 2, 3”. “Plot x^2 from -3 to 3” opens an interactive
+  graph with editable bounds and PNG export.
 - **Mail** — read-only IMAP with a local cache. Opening a message in Snugger
   does not mark it read on the server. Sending is off by default and every
   message needs a visible confirmation.

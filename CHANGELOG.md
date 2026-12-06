@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.3-dev
+
+- Added offline polynomial expansion, differentiation and exact integration.
+- Added mean, median, sample and population variance and standard deviation
+  for written number lists.
+- Added an interactive polynomial graph with editable bounds and PNG export.
+
 ## 1.1.2-dev
 
 - Added a local, conversation-scoped artifact editor. Markdown and CSV have

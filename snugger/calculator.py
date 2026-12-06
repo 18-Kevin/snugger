@@ -7,6 +7,9 @@ import operator
 import re
 from fractions import Fraction
 
+from .descriptive_stats import statistics_request
+from .polynomial import calculus_request
+
 _OPERATORS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -18,7 +21,10 @@ _SYMBOLS = str.maketrans({"×": "*", "÷": "/", "−": "-", "²": "^2", "³": "^
 
 
 def calculate_request(text: str) -> str | None:
-    """Return an exact answer for an arithmetic expression or defer to chat."""
+    """Answer a supported local calculation or defer to chat."""
+    specialized = calculus_request(text) or statistics_request(text)
+    if specialized is not None:
+        return specialized
     if len(text) > 200:
         return None
     expression = _PREFIX.sub("", text.strip()).rstrip("?=").strip()

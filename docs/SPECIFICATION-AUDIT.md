@@ -66,3 +66,12 @@ It exports editable Word, PowerPoint and Excel files alongside plain text and
 code source. Large-window split view and compact-window editing are available.
 Automated workspace execution, arbitrary job graphs, live document editing with
 external applications, and visual chart authoring remain open.
+
+## Offline math
+
+The chat calculator now expands, differentiates, and integrates polynomials
+in one variable with exact rational arithmetic. Descriptive statistics
+support explicit lists of numbers and separate sample and population
+definitions. Polynomial graphing runs locally with editable bounds and
+PNG export. General symbolic algebra, non-polynomial calculus, statistics
+over attached datasets, and equations rendered as typeset math remain open.

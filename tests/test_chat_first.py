@@ -9,6 +9,7 @@ from unittest.mock import patch
 from tests.qtapp import APP
 
 from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
@@ -17,8 +18,9 @@ from snugger.config import Config
 from snugger.store import Store
 from snugger.timeparse import parse_event_request
 from snugger.tools import build_registry
-from snugger.ui.conversations import ConversationPicker
 from snugger.ui.artifacts import write_artifact
+from snugger.ui.conversations import ConversationPicker
+from snugger.ui.plot import PolynomialPlot
 from snugger.window import MainWindow
 
 
@@ -194,3 +196,26 @@ class ChatFirstTests(unittest.TestCase):
         with patch.object(self.window.speaker, "say") as speak:
             settings._preview_voice()
         speak.assert_called_once_with(sample)
+
+    def test_polynomial_plot_opens_and_redraws_offline(self) -> None:
+        self.chat.input.setPlainText("Plot x^2 from -3 to 3")
+        with patch.object(self.window.assistant.llm, "generate") as model:
+            QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
+            APP.processEvents()
+        model.assert_not_called()
+        plot = self.chat.findChild(PolynomialPlot)
+        self.assertIsNotNone(plot)
+        self.assertTrue(plot.isVisible())
+        self.assertIn("x = 3, y = 9", plot.summary.text())
+        graph = self.store.db_path.parent / "quadratic.png"
+        self.assertTrue(plot.canvas.save_png(str(graph)))
+        image = QImage(str(graph))
+        self.assertFalse(image.isNull())
+        self.assertNotEqual(image.pixel(0, 0), image.pixel(78, 34))
+        plot.expression.setText("x + 1")
+        plot.redraw()
+        self.assertIn("x = 3, y = 4", plot.summary.text())
+        plot.lower.setText("3")
+        plot.redraw()
+        self.assertFalse(plot.export.isEnabled())
+        plot.close()
