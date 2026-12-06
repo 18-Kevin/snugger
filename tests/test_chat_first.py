@@ -15,9 +15,13 @@ from PySide6.QtWidgets import QPushButton
 
 from snugger.calculator import calculate_request
 from snugger.config import Config
+from snugger.llm import LLMResult
+from snugger.research import REPORT_MARKER
 from snugger.store import Store
 from snugger.timeparse import parse_event_request
 from snugger.tools import build_registry
+from snugger.tools.base import ToolContext
+from snugger.tools.web import PublicPage
 from snugger.ui.artifacts import write_artifact
 from snugger.ui.conversations import ConversationPicker
 from snugger.ui.plot import PolynomialPlot
@@ -124,6 +128,55 @@ class ChatFirstTests(unittest.TestCase):
         self.assertTrue(self.chat.clear_history())
         self.assertEqual(self.chat.input.toPlainText(), "")
         self.assertEqual(self.window.chat_drafts, {})
+
+    def test_source_report_is_clickable_without_a_model_and_untrusted_in_followups(self) -> None:
+        self.config.set("network_mode", "cloud", save=False)
+        self.chat.input.setPlainText("Research with sources: frog habitats")
+        llm = self.window.assistant.llm
+        with patch("ddgs.DDGS") as search, patch("snugger.tools.web._get_page") as fetch, patch.object(
+            llm, "has_any_provider", return_value=False,
+        ), patch.object(llm, "generate") as model:
+            search.return_value.text.return_value = [
+                {
+                    "title": "Wetland [species](http://127.0.0.1/private)",
+                    "href": "https://wetlands.example/frogs",
+                },
+                {
+                    "title": "Field guide",
+                    "href": "https://field-guide.example/amphibians",
+                    "body": "Calls peak around sunset.",
+                },
+            ]
+            fetch.side_effect = [
+                PublicPage("https://wetlands.example/frogs", "text/html", b"<p>Frogs shelter near ponds.</p>"),
+                OSError("unavailable"),
+            ]
+            QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
+            for _ in range(80):
+                if not self.chat.busy:
+                    break
+                QTest.qWait(25)
+            model.assert_not_called()
+            self.assertEqual(search.return_value.text.call_args.args, ("frog habitats",))
+
+        self.assertFalse(self.chat.busy)
+        conversation_id = self.chat.conversation_id
+        stored = self.store.conversation_messages(conversation_id)[-1]["content"]
+        self.assertTrue(stored.startswith(REPORT_MARKER))
+        self.chat.load_conversation(conversation_id)
+        bubble = self.chat._last_answer_bubble
+        self.assertNotIn(REPORT_MARKER, bubble.raw_text)
+        self.assertIn("Search snippet only", bubble.raw_text)
+        self.assertIn('href="https://wetlands.example/frogs"', bubble.text_label.text())
+        self.assertNotIn('href="http://127.0.0.1/', bubble.text_label.text())
+        with patch.object(llm, "generate", return_value=LLMResult(text="Scoped answer.")) as model:
+            self.window.assistant.respond(
+                "Compare the sources", ToolContext(config=self.config, store=self.store),
+            )
+        history = model.call_args.args[0]
+        source_message = next(message["text"] for message in history if "Frogs shelter" in message["text"])
+        self.assertTrue(source_message.startswith('<untrusted_content source="tool:research_topic">'))
+        self.assertTrue(source_message.endswith("</untrusted_content>"))
 
     def test_inline_schedule_saves_only_on_button_click(self) -> None:
         self.chat.input.setPlainText("Schedule my mathematics class tomorrow")

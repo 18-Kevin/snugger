@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from urllib3._collections import HTTPHeaderDict
 
+from snugger.assistant import Assistant
 from snugger.config import Config
 from snugger.llm import fetch_models
 from snugger.network import (
@@ -22,6 +24,10 @@ from snugger.network import (
     parse_endpoint,
     public_web_route,
 )
+from snugger.safety import SafetyGate
+from snugger.store import Store
+from snugger.tools import build_registry
+from snugger.tools.base import ToolContext
 from snugger.tools.web import PublicPage, _get_page, research_topic
 
 
@@ -208,6 +214,35 @@ class NetworkPolicyTests(unittest.TestCase):
         self.config.set("network_mode", "offline")
         search.reset_mock()
         self.assertIn("Offline mode", research_topic({"query": "sample research"}, context))
+        search.assert_not_called()
+
+    @patch("snugger.tools.web._get_page")
+    @patch("ddgs.DDGS")
+    def test_research_omits_sources_refused_by_network_policy(self, search, fetch) -> None:
+        search.return_value.text.return_value = [
+            {"title": "Blocked destination", "href": "https://blocked.example/page"},
+            {"title": "Public article", "href": "https://public.example/page", "body": "Article snippet"},
+        ]
+        fetch.side_effect = [NetworkPolicyError("Refused"), OSError("Unavailable")]
+        result = research_topic(
+            {"query": "wetlands", "format": "markdown"},
+            SimpleNamespace(config=self.config),
+        )
+        self.assertNotIn("https://blocked.example/", result)
+        self.assertIn("https://public.example/page", result)
+        self.assertIn("Search snippet only", result)
+
+    @patch("ddgs.DDGS")
+    def test_explicit_research_respects_strict_confirmation(self, search) -> None:
+        self.config.set("confirm_actions", "all")
+        with closing(Store(self.config.config_dir / "research.db")) as store:
+            gate = SafetyGate(self.config, store, confirmer=lambda _title, _detail: False)
+            assistant = Assistant(self.config, store, build_registry(), gate)
+            result = assistant.respond(
+                "Research with sources: local wetlands",
+                ToolContext(config=self.config, store=store),
+            )
+        self.assertEqual(result, "You declined the action.")
         search.assert_not_called()
 
 

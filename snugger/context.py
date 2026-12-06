@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .research import REPORT_MARKER
+
 DEFAULT_CONTEXT_WINDOW = 32_000
 MAX_CONTEXT_BUDGET = 100_000
 
@@ -107,7 +109,10 @@ def condensed_summary(rows: list[dict[str, Any]], limit: int = 1400) -> str:
     """
     lines: list[str] = []
     for row in rows[-10:]:
-        text = re.sub(r"\s+", " ", str(row.get("content") or "")).strip()
+        content = str(row.get("content") or "")
+        if content.startswith(REPORT_MARKER):
+            continue
+        text = re.sub(r"\s+", " ", content).strip()
         if not text:
             continue
         speaker = "You" if row.get("role") == "user" else "Snugger"

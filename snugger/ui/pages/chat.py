@@ -29,6 +29,7 @@ from ...calculator import calculate_request
 from ...documents import MAX_FILE_BYTES, SUPPORTED_SUFFIXES
 from ...knownfolders import documents
 from ...polynomial import plot_request
+from ...research import RESEARCH_PREFIX, report_content, research_query
 from ...reviewed_draft import DRAFT_PREFIX, RESUME_REQUEST, is_reviewed_draft
 from ...safety import SafetyError, resolve_read_path
 from ...timeparse import human_when, parse_event_request
@@ -507,7 +508,7 @@ class ChatPage(QWidget):
         message_id: int = 0,
     ) -> ChatBubble:
         self._set_empty(False)
-        bubble = ChatBubble(role, text, timestamp, meta, message_id)
+        bubble = ChatBubble(role, report_content(text) if role == "assistant" else text, timestamp, meta, message_id)
         bubble.edit_requested.connect(self._edit_message)
         bubble.branch_requested.connect(self._branch_message)
         if role == "assistant" and not self._temporary:
@@ -585,6 +586,10 @@ class ChatPage(QWidget):
             return
         if not message:
             message = "Please review the attached file(s)."
+        research = research_query(message)
+        if self._attachments and research is not None:
+            self.status_label.setText("Public research only sends the written topic. Remove its attachments to continue.")
+            return
         if self._attachments and is_reviewed_draft(message):
             self.status_label.setText("Reviewed drafting uses the written request. Remove its attachments to continue.")
             return
@@ -597,7 +602,7 @@ class ChatPage(QWidget):
             self._open_schedule(*event, prompt=message)
             return
         prompt = self._with_attachments(message)
-        if not self.window.assistant.llm.has_any_provider() and calculate_request(prompt) is None:
+        if research is None and calculate_request(prompt) is None and not self.window.assistant.llm.has_any_provider():
             self.window.open_provider_settings()
             return
         display = message
@@ -635,7 +640,7 @@ class ChatPage(QWidget):
         menu.addSection("Start with a prompt")
         for label, prompt in (
             ("Search the web", "Search the web for "),
-            ("Research with sources", "Research the following and cite your sources: "),
+            ("Research with sources", f"{RESEARCH_PREFIX} "),
             ("Study and learn", "Help me learn "),
             ("Set a reminder", "Remind me "),
             ("Review a document", "Help me review the attached document. "),
@@ -919,6 +924,7 @@ class ChatPage(QWidget):
         self._hide_typing()
         self._set_busy(False)
         self.status_label.setText("")
+        reply = report_content(reply)
         meta = (
             self._pending_meta
             if self.window.config.get("show_reply_meta", True)

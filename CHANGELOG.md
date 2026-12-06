@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.4-dev
+
+- Added a direct web research report with clickable sources, page excerpts
+  and clearly labeled search snippets. Research follows network permissions
+  and takes no model call.
+- Fixed document indexing when Windows uses different names for the same
+  path, including the short names used by some temporary directories.
+
 ## 1.1.3-dev
 
 - Added offline polynomial expansion, differentiation and exact integration.

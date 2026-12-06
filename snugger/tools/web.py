@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import requests
 from urllib3 import HTTPConnectionPool, HTTPSConnectionPool, Timeout
@@ -18,6 +18,7 @@ from ..network import (
     check_public_web_url,
     public_web_route,
 )
+from ..research import REPORT_MARKER
 from .base import ToolContext, ToolError, tool
 
 
@@ -183,7 +184,7 @@ def fetch_page(args: dict, ctx: ToolContext) -> str:
         raise ToolError(f"I could not open that page: {exc}") from exc
     if "html" not in page.content_type and "text" not in page.content_type:
         return f"That link is {page.content_type or 'not a web page'}, so I left it alone."
-    return _readable_text(page)
+    return _readable_text(page) or "That page had no readable text."
 
 
 def _readable_text(page: PublicPage) -> str:
@@ -199,7 +200,7 @@ def _readable_text(page: PublicPage) -> str:
         text = " ".join(text.split())
     if len(text) > 7000:
         text = text[:7000] + "…"
-    return text or "That page had no readable text."
+    return text
 
 
 @tool(
@@ -209,7 +210,10 @@ def _readable_text(page: PublicPage) -> str:
     "which results could only be checked as search snippets.",
     {
         "type": "object",
-        "properties": {"query": {"type": "string", "maxLength": 400}},
+        "properties": {
+            "query": {"type": "string", "maxLength": 400},
+            "format": {"type": "string", "enum": ["text", "markdown"]},
+        },
         "required": ["query"],
     },
     category="web",
@@ -222,6 +226,9 @@ def research_topic(args: dict, ctx: ToolContext) -> str:
     query = str(args.get("query", "")).strip()
     if not query:
         return "What topic should I research?"
+    stop = getattr(ctx, "stop_event", None)
+    if stop is not None and stop.is_set():
+        return "Stopped."
     try:
         from ddgs import DDGS
 
@@ -229,10 +236,14 @@ def research_topic(args: dict, ctx: ToolContext) -> str:
     except Exception as exc:
         raise ToolError(f"The research search did not finish: {exc}") from exc
 
-    sources: list[str] = []
+    sources: list[tuple[str, str, str, str]] = []
     hosts: set[str] = set()
     attempts = 0
     for result in results or ():
+        if stop is not None and stop.is_set():
+            return "Stopped."
+        if attempts == 4:
+            break
         try:
             url = check_public_web_url(str(result.get("href") or result.get("url") or ""))
         except NetworkPolicyError:
@@ -240,31 +251,56 @@ def research_topic(args: dict, ctx: ToolContext) -> str:
         host = (parse_url(url).host or "").removeprefix("www.")
         if host in hosts:
             continue
+        hosts.add(host)
         title = " ".join(str(result.get("title") or "Untitled source").split())[:200]
         excerpt = " ".join(str(result.get("body") or "").split())[:500]
         status = "search snippet only"
         attempts += 1
         try:
             page = _get_page(url)
-            if page.content.strip():
+            readable = _readable_text(page) if page.content.strip() else ""
+            if readable:
                 url = page.url
-                excerpt = _readable_text(page)[:2_400]
+                excerpt = readable[:2_400]
                 status = "page excerpt"
+        except NetworkPolicyError:
+            continue
         except (ToolError, OSError, HTTPError):
             pass
         final_host = (parse_url(url).host or "").removeprefix("www.")
-        hosts.add(host)
         if final_host == host or final_host not in hosts:
             hosts.add(final_host)
-            sources.append(
-                f"[{len(sources) + 1}] {title}\n{url}\n"
-                f"{status}: {excerpt or '(no excerpt available)'}"
-            )
-        if len(sources) == 3 or attempts == 4:
+            sources.append((title, url, status, excerpt or "(no excerpt available)"))
+        if len(sources) == 3:
             break
+    if stop is not None and stop.is_set():
+        return "Stopped."
     if not sources:
         return "The search returned no usable public sources."
-    return "\n\n".join(sources)
+    if args.get("format") == "markdown":
+        return _markdown_sources(sources)
+    return "\n\n".join(
+        f"[{index}] {title}\n{url}\n{status}: {excerpt}"
+        for index, (title, url, status, excerpt) in enumerate(sources, 1)
+    )
+
+
+def _markdown_sources(sources: list[tuple[str, str, str, str]]) -> str:
+    """Render only validated source URLs as Markdown links."""
+    lines = ["## Research sources"]
+    for index, (title, url, status, excerpt) in enumerate(sources, 1):
+        safe_link = quote(url, safe=":/?[]@!$&'*+,;=%#-._~")
+        short = excerpt if len(excerpt) <= 900 else (excerpt[:900].rpartition(" ")[0] or excerpt[:900]) + "…"
+        lines.append(
+            f"**[{index}. {_markdown_literal(title)}]({safe_link})**\n\n"
+            f"*{status.capitalize()}*\n\n"
+            f"> {_markdown_literal(short)}"
+        )
+    return REPORT_MARKER + "\n\n".join(lines)
+
+
+def _markdown_literal(text: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]()#+.!|>~\-])", r"\\\1", text)
 
 
 @tool(

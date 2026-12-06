@@ -25,6 +25,10 @@ steps.
 
 ## What it can do
 
+- **Research with sources** — choose **+ → Research with sources** or type
+  “Research with sources: [topic]”. Snugger searches the public web and
+  returns clickable sources, with separate labels for page excerpts and
+  search snippets. This search works without a model account.
 - **Editable artifacts** — open a saved reply in the editor or start with
   **+ → New artifact**. Markdown and CSV have local previews. Export source
   files, Word documents, PowerPoint presentations or Excel workbooks. Use
