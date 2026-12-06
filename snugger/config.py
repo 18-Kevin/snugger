@@ -41,6 +41,9 @@ DEFAULTS: dict[str, Any] = {
     "voice_label": "Alba",
     "voice_style": "warm",
     "voice_rate": 1.0,
+    # Empty means the Windows default. Populated when the public build lists
+    # the installed SAPI voices instead of Piper characters.
+    "sapi_voice": "",
     "stt_model": "base.en",
     "wake_model": "base.en",
     "llm_provider": "auto",

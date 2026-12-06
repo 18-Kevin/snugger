@@ -7,10 +7,11 @@ from urllib.parse import urljoin
 
 import requests
 
+from .. import __version__
 from ..network import (
     NetworkPolicyError,
     check_online_feature,
-    check_public_web_url,
+    check_public_web_resolution,
 )
 from .base import ToolContext, ToolError, tool
 
@@ -26,7 +27,7 @@ def _offline(ctx: ToolContext, feature: str) -> str:
 def _get_page(url: str) -> requests.Response:
     """Fetch a public page, validating every redirect before following it."""
     for _ in range(6):
-        safe_url = check_public_web_url(url)
+        safe_url = check_public_web_resolution(url)
         response = requests.get(
             safe_url,
             headers={"User-Agent": USER_AGENT},
@@ -46,7 +47,7 @@ def _get_page(url: str) -> requests.Response:
 
 # Identify the app honestly while staying compatible with sites that only
 # serve ordinary browser-shaped clients.
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snugger/1.0"
+USER_AGENT = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snugger/{__version__}"
 
 WEATHER_CODES = {
     0: "clear",

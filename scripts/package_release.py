@@ -22,17 +22,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 
-INCLUDE_DIRS = ("snugger", "docs", "tests", "assets")
+INCLUDE_DIRS = ("snugger", "docs", "tests", "assets", "packaging")
 INCLUDE_FILES = (
     "app.py",
     "requirements.txt",
     "requirements-owner.txt",
+    "requirements-lock.txt",
     "README.md",
     "LICENSE",
     "COPYRIGHT",
     "NOTICE",
     "SECURITY.md",
     "scripts/make_assets.py",
+    "scripts/lock_dependencies.py",
+    "scripts/make_sbom.py",
+    "scripts/build_windows.py",
 )
 EXCLUDE_PARTS = {
     ".git",

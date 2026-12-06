@@ -1,0 +1,32 @@
+Snugger for Windows
+
+Snugger is a local-first Windows assistant. This installer copies the program
+only; it does not need Python and it does not install a service.
+
+Where your data lives
+  Program:  %LOCALAPPDATA%\Programs\Snugger
+  Settings: %LOCALAPPDATA%\Snugger\config
+  Data:     %LOCALAPPDATA%\Snugger\data
+  Shared files: Documents\Snugger
+
+Upgrading replaces the program files and keeps settings, keys, tasks,
+conversations and cached mail. Uninstalling keeps them by default and asks once
+before removing them. Documents\Snugger is never removed by the uninstaller.
+
+Privacy
+  Cloud AI is optional and can be switched off. API keys and mail passwords are
+  sealed with Windows DPAPI for this Windows account. There is no telemetry.
+  See docs\PRIVACY.md and docs\SECURITY.md inside the install folder.
+
+Voice
+  The public build speaks with the built-in Windows voice. Whisper speech
+  recognition downloads its model locally on first use.
+
+Troubleshooting
+  Snugger writes logs to %LOCALAPPDATA%\Snugger\data\logs. Settings > About has
+  a "Save diagnostics" button that writes a redacted support zip. You can also
+  run: Snugger.exe --diagnostics
+
+License
+  Proprietary. Free to download and use; no reuse or redistribution without
+  permission. Third-party notices are in NOTICE and the licenses folder.

@@ -9,6 +9,7 @@ URL is parsed and classified each time. That keeps a remote server labelled
 from __future__ import annotations
 
 import ipaddress
+import socket
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse, urlunparse
@@ -86,13 +87,18 @@ def _host_is_private_network(host: str) -> bool:
     try:
         address = ipaddress.ip_address(name)
     except ValueError:
-        return False
-    return bool(
-        address.is_private
-        or address.is_link_local
-        or address.is_reserved
-        or address.is_unspecified
-    )
+        # Browsers and sockets accept integer (2130706433), hexadecimal
+        # (0x7f000001) and shortened IPv4 forms. Normalise those before the
+        # private-range check so they cannot sneak past a literal-IP test.
+        try:
+            address = ipaddress.ip_address(socket.inet_ntoa(socket.inet_aton(name)))
+        except OSError:
+            return False
+    # Reject anything that is not globally routable. This also covers
+    # carrier-grade NAT (100.64.0.0/10), documentation ranges and IPv4-mapped
+    # IPv6 loopback addresses that `is_private` alone can leave out. Multicast
+    # is not a valid TCP target either.
+    return bool(not address.is_global or address.is_multicast)
 
 
 def parse_endpoint(raw: str) -> Endpoint:
@@ -192,6 +198,32 @@ def check_public_web_url(raw: str) -> str:
             "will not read it. Only public web pages can be opened."
         )
     return endpoint.url
+
+
+def check_public_web_resolution(raw: str) -> str:
+    """Also check the addresses a public hostname actually resolves to.
+
+    The literal check alone would let a normal-looking name that resolves to
+    ``127.0.0.1`` reach a local service. Resolve once here, before the request;
+    a DNS server that changes its answer between this check and the connection
+    remains outside the threat model.
+    """
+    url = check_public_web_url(raw)
+    host = parse_endpoint(url).host
+    try:
+        results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise NetworkPolicyError(
+            f"That website's address could not be found: {exc}"
+        ) from exc
+    for result in results:
+        address = str(result[4][0])
+        if _host_is_private_network(address):
+            raise NetworkPolicyError(
+                "That link resolves to this PC or a local network device, so "
+                "Snugger will not read it. Only public web pages can be opened."
+            )
+    return url
 
 
 def endpoint_is_local(raw: str) -> bool:

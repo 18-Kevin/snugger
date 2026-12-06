@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,7 +14,7 @@ os.environ.setdefault("SNUGGER_NO_HOTKEY", "1")
 from snugger.config import Config
 from snugger.store import Store
 from snugger.tools import build_registry
-from snugger.voice import Speaker, VoiceService, is_wake_phrase, prepare_audio
+from snugger.voice import Speaker, VoiceService, is_wake_phrase, prepare_audio, tts
 from snugger.voice.audio import (
     SENSITIVITY_FACTORS,
     high_pass,
@@ -206,6 +207,30 @@ class VoiceSettingsTests(unittest.TestCase):
             service.apply_settings()
             self.assertGreater(service.sensitivity, 1.0)
             self.assertEqual(service.last_error, "")
+
+    def test_public_build_lists_windows_voices_instead_of_piper(self) -> None:
+        with patch.object(tts, "piper_available", return_value=False), patch.object(
+            tts, "sapi_voices", return_value=[("token-1", "Microsoft David")]
+        ):
+            options, using_piper = tts.voice_options({"alba": "Alba"})
+        self.assertFalse(using_piper)
+        self.assertEqual(
+            options,
+            [("", "Windows default voice"), ("token-1", "Microsoft David")],
+        )
+
+    def test_tone_and_pace_map_to_a_sapi_rate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Config(config_dir=Path(tmp) / "config")
+            config.set("voice_style", "deep", save=False)
+            config.set("voice_rate", 0.9, save=False)
+            slower = tts.sapi_rate(config)
+            config.set("voice_style", "bright", save=False)
+            config.set("voice_rate", 1.1, save=False)
+            faster = tts.sapi_rate(config)
+        self.assertLess(slower, 0)
+        self.assertGreater(faster, 0)
+        self.assertLessEqual(faster, 10)
 
 
 class Phase5UiTests(unittest.TestCase):

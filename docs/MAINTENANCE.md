@@ -10,11 +10,12 @@ Snugger/
   snugger/
     assistant.py             conversation loop and tool execution
     config.py                settings + DPAPI secret storage
+    diagnostics.py           redacted support bundle
     llm.py                   provider router and adapters
     localsearch.py           one index for pages, tasks, mail, notes and files
     mailbox.py               read-only IMAP, confirmed SMTP
     media.py                 recent photo/video/file scan
-    paths.py                 profile-aware folders
+    paths.py                 profile-aware folders, installed vs source
     profiles.py              per-person profile helpers
     safety.py                permission gate, path limits, activity log
     scheduler.py             reminder and event clock
@@ -28,9 +29,13 @@ Snugger/
   config/                    settings and encrypted secrets (ignored by git)
   data/                      database, logs, cache (ignored by git)
   docs/                      install, privacy, providers, ethics, security, maintenance
+  packaging/                 PyInstaller spec, Inno Setup script, licence texts
   profiles/                  per-person config and data (ignored by git)
   scripts/make_assets.py     regenerates the icon set
-  scripts/package_release.py builds the clean public zip and checksum
+  scripts/package_release.py builds the clean source zip and checksum
+  scripts/build_windows.py   builds the Python-free app and installer
+  scripts/lock_dependencies.py pins the public runtime closure
+  scripts/make_sbom.py       writes the CycloneDX component list
   tests/                     unit and offscreen UI tests
 ```
 
@@ -118,20 +123,31 @@ calls `SearchEngine.set_files`.
 
 ## Profiles and paths
 
-- The owner uses the original `config/` and `data/`.
+- A source run uses the project's own `config/` and `data/` (the owner's
+  original folders).
+- An installed run uses `%LOCALAPPDATA%\Snugger\config` and
+  `%LOCALAPPDATA%\Snugger\data`, never the program folder.
 - `python app.py --profile second` uses `profiles/second/config` and
   `profiles/second/data`.
 - `SNUGGER_HOME` relocates the writable folders for the current profile.
+  `--portable` sets it beside the executable or project.
 - `SNUGGER_PROFILE` is read before `snugger.paths` freezes the paths. Keep the
   `--profile` parsing in `app.py` ahead of every `snugger` import.
 - `profiles/`, `config/`, `data/` and `assets/voices/` are gitignored. Never
   commit a real database, key, mail password or downloaded model.
+- Frozen resources live under `sys._MEIPASS`; `ensure_dirs` must only create
+  writable data folders, never write into the bundle.
 
 ## Data and recovery
 
-- Database: `data\snugger.db` (or `profiles\<name>\data\snugger.db`).
+- Source database: `data\snugger.db`; installed:
+  `%LOCALAPPDATA%\Snugger\data\snugger.db`.
 - Settings: `config\settings.json`; secrets: `config\secrets.dat`.
-- Logs: `data\logs\snugger.log`.
+- Logs: `data\logs\snugger.log`; native crash trace: `data\logs\crash.log`.
+- Settings → About → **Save diagnostics** writes a redacted zip with versions,
+  safe settings, table counts and the log tail. `Snugger.exe --diagnostics`
+  writes the same bundle. It never includes the database, mail, conversations,
+  saved facts or the secrets file.
 - To reset the app, quit it, move `config` and `data` aside, and start again.
   Onboarding will run.
 - Schema changes belong in `Store._migrate` (or the equivalent schema setup) and
@@ -147,28 +163,59 @@ calls `SearchEngine.set_files`.
 - Never make the wake detector open the microphone when both the wake phrase and
   the manual button are off.
 
+## Dependency hygiene
+
+`requirements.txt` is the public, human-readable set. `requirements-lock.txt`
+pins the exact Windows x64 runtime closure and excludes build tools and Piper.
+
+```powershell
+python scripts\lock_dependencies.py --write
+python scripts\lock_dependencies.py --check
+python scripts\make_sbom.py
+python -m pip_audit -r requirements-lock.txt --no-deps
+```
+
+- Regenerate the lock after changing `requirements.txt` or upgrading anything,
+  then run the audit and tests again.
+- `dist\Snugger-<version>-sbom.cdx.json` lists every shipped Python package and
+  its declared licence. Merge extra CycloneDX reports (for example a Qt SBOM)
+  with `python scripts\make_sbom.py --merged a.json b.json`.
+- A reported vulnerability must be fixed, upgraded or documented with a clear
+  reason before a public build. Do not ship a known-vulnerable dependency.
+- Build tools (`pyinstaller`, `pip-audit`) and owner extras (`piper-tts`) must
+  never appear in the lock or the public bundle.
+
 ## Release checklist
 
 1. Confirm the working tree is clean and the version in `snugger/__init__.py` is
    bumped.
 2. `python -m compileall -q app.py snugger tests scripts` passes.
 3. Full test suite passes with the offscreen platform.
-4. Launch the real window; check Home, Conversation, Tasks, Inbox, Calendar,
+4. `python scripts\lock_dependencies.py --check` passes and
+   `pip-audit -r requirements-lock.txt --no-deps` reports no known
+   vulnerabilities.
+5. Launch the real window; check Home, Conversation, Tasks, Inbox, Calendar,
    Files & media and Settings.
-5. Check Ctrl+K, Ctrl+Space, tray menu, autostart and the second-launch handshake.
-6. Confirm first-run onboarding on a clean profile.
-7. Test one provider with a real key; test fallback with the preferred provider
+6. Check Ctrl+K, Ctrl+Space, tray menu, autostart and the second-launch handshake.
+7. Confirm first-run onboarding on a clean profile.
+8. Test one provider with a real key; test fallback with the preferred provider
    unavailable.
-8. Verify no secret, database, profile or downloaded model is staged for commit.
-9. Update README, NOTICE, `docs/PRIVACY.md`, `docs/PROVIDERS.md` and
-   `docs/SECURITY.md` for new dependencies or permissions.
-10. Build the clean public zip with `python scripts\package_release.py`. Confirm
+9. Run `Snugger.exe --version` and `--diagnostics` on the frozen build, and open
+   the diagnostics zip to confirm it holds no secret, database or mail content.
+10. Verify no secret, database, profile or downloaded model is staged for commit.
+11. Update README, NOTICE, `docs/PRIVACY.md`, `docs/PROVIDERS.md` and
+    `docs/SECURITY.md` for new dependencies or permissions.
+12. Build the clean source zip with `python scripts\package_release.py`. Confirm
     the manifest has no `config`, `data`, `profiles`, `.venv`, logs, databases,
     downloaded voices or live-looking credentials.
-11. For a public build: use `requirements.txt` (no Piper), keep Qt dynamically
-    linked, include LICENSE, COPYRIGHT and NOTICE, and test on a clean Windows
-    account.
-12. Tag the release and publish only after the checks above.
+13. Build the frozen app with `python scripts\build_windows.py --installer` and
+    confirm `dist\Snugger` contains no Piper file. Keep Qt dynamically linked and
+    include LICENSE, COPYRIGHT, NOTICE and the `licenses` folder.
+14. Install the artifact on a clean Windows account with no Python. Test first
+    run, upgrade over an older install, uninstall with data kept, and uninstall
+    with data removed.
+15. Tag the release and publish only after the checks above. Publishing needs the
+    owner's explicit approval.
 
 ## Versioning
 

@@ -148,9 +148,9 @@ def _render_pdf_page(path: Path, index: int) -> Any:
 
 def _read_pdf(path: Path, max_pages: int, allow_ocr: bool) -> tuple[list[PageText], bool, str]:
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
     except Exception as exc:
-        raise DocumentError("Reading PDFs needs the PyPDF2 package.") from exc
+        raise DocumentError("Reading PDFs needs the pypdf package.") from exc
     try:
         reader = PdfReader(str(path))
     except Exception as exc:

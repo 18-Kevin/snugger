@@ -2,8 +2,9 @@ name: tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "v1.*"]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   windows:
@@ -15,10 +16,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
-      - name: Install dependencies
+      - name: Install locked dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-lock.txt
+          pip install pip-audit
       - name: Compile
         run: python -m compileall -q app.py snugger tests scripts
       - name: Run tests
@@ -26,13 +28,18 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           SNUGGER_NO_HOTKEY: "1"
         run: python -m unittest discover -s tests -v
-      - name: Build clean release zip
+      - name: Audit shipped dependencies
+        run: python -m pip_audit -r requirements-lock.txt --no-deps
+      - name: Write SBOM
+        run: python scripts\make_sbom.py
+      - name: Build clean source zip
         run: python scripts\package_release.py
-      - name: Upload release zip
+      - name: Upload source and SBOM
         uses: actions/upload-artifact@v7
         with:
           name: snugger-source
           path: |
             dist/Snugger-*-source.zip
             dist/Snugger-*-source.zip.sha256
+            dist/Snugger-*-sbom.cdx.json
           retention-days: 14

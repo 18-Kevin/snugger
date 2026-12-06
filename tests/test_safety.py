@@ -10,6 +10,7 @@ from snugger.safety import (
     Risk,
     SafetyError,
     SafetyGate,
+    _check_parts,
     redact_args,
     resolve_read_path,
     resolve_write_path,
@@ -43,6 +44,17 @@ class SafetyTests(unittest.TestCase):
     def test_blocked_credential_folder(self) -> None:
         with self.assertRaises(SafetyError):
             resolve_read_path(Path.home() / ".ssh" / "id_rsa")
+
+    def test_the_apps_own_local_appdata_folder_is_allowed(self) -> None:
+        # An installed build stores its data under AppData\Local\Snugger. The
+        # folder-name deny list must not block the application's own data.
+        _check_parts(
+            Path(r"C:\Users\Test\AppData\Local\Snugger\data\notes\memo.txt")
+        )
+        with self.assertRaises(SafetyError):
+            _check_parts(
+                Path(r"C:\Users\Test\AppData\Roaming\vendor\credentials\token.txt")
+            )
 
     def test_blocked_key_suffix(self) -> None:
         with self.assertRaises(SafetyError):

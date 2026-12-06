@@ -21,16 +21,24 @@ what stays local, what can leave the machine, and how to turn cloud features off
 
 ## What is stored, and where
 
-By default the writable folders sit next to `app.py`:
+A source or portable run keeps everything next to `app.py`/`Snugger.exe`. The
+installed build keeps user data under `%LOCALAPPDATA%\Snugger`, outside the
+program folder, so an upgrade or uninstall never overwrites it:
 
 ```
 config/settings.json      ordinary settings, no secrets
 config/secrets.dat        DPAPI-encrypted keys and passwords
 data/snugger.db           tasks, events, notes, chat, mail cache, activity log
 data/logs/snugger.log     diagnostics; secrets are redacted
+data/logs/crash.log       native crash trace
 data/cache/               generated voice audio
 data/models/              local Whisper models
 ```
+
+On an installed build, read that as
+`%LOCALAPPDATA%\Snugger\config\...` and `%LOCALAPPDATA%\Snugger\data\...`.
+Files you ask Snugger to save or share go to `Documents\Snugger`, which the
+uninstaller never removes.
 
 `SNUGGER_HOME` can move `config` and `data` somewhere else. A profile such as
 `--profile second` uses `profiles/second/config` and `profiles/second/data`.
@@ -102,8 +110,14 @@ owner-only dependency and is not included in the public requirements file.
   messages.
 - **Clear mail cache** removes downloaded mail; the server copy is untouched.
 - **Open data folder** shows the SQLite database and logs.
-- To remove everything, quit Snugger, delete `config` and `data` (or the profile
-  folders), and remove the app folder. Delete the Desktop shortcut separately.
+- **Settings → About → Save diagnostics** writes a redacted support zip. It
+  contains versions, safe settings, table counts and the log tail, never keys,
+  mail, conversations or saved facts. Delete it after sharing.
+- To remove everything, quit Snugger and uninstall it. The uninstaller keeps
+  `%LOCALAPPDATA%\Snugger` by default and asks once before deleting it;
+  `Documents\Snugger` is never removed. For a source or portable run, delete the
+  app folder and its `config` and `data` folders. Delete the Desktop shortcut
+  separately.
 - Removing a provider key in Settings clears the encrypted secret for that
   provider.
 
@@ -120,7 +134,7 @@ owner-only dependency and is not included in the public requirements file.
 
 ## Public builds
 
-If you pass Snugger to someone else, give them the clean release zip, not your
-working folder. The release script excludes secrets, databases, logs, profiles
-and downloaded voices, and writes a SHA-256 checksum next to the zip. See
-[INSTALL.md](INSTALL.md).
+If you pass Snugger to someone else, give them a published installer, portable
+zip or source zip, not your working folder. Builds exclude secrets, databases,
+logs, profiles and downloaded voices, and every artifact has a SHA-256 checksum.
+See [INSTALL.md](INSTALL.md) and [SECURITY.md](SECURITY.md).

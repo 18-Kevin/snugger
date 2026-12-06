@@ -12,6 +12,7 @@ from snugger.network import (
     check_ai_endpoint,
     check_cloud_allowed,
     check_online_feature,
+    check_public_web_resolution,
     check_public_web_url,
     effective_mode,
     endpoint_is_local,
@@ -91,10 +92,34 @@ class NetworkPolicyTests(unittest.TestCase):
             check_public_web_url("http://192.168.1.1/router")
         with self.assertRaises(NetworkPolicyError):
             check_public_web_url("http://printer.local/status")
+        with self.assertRaises(NetworkPolicyError):
+            check_public_web_url("http://2130706433/")
+        with self.assertRaises(NetworkPolicyError):
+            check_public_web_url("http://0x7f000001/")
+        with self.assertRaises(NetworkPolicyError):
+            check_public_web_url("http://100.64.0.1/")
+        with self.assertRaises(NetworkPolicyError):
+            check_public_web_url("http://224.0.0.1/")
         self.assertEqual(
             check_public_web_url("https://example.com/article"),
             "https://example.com/article",
         )
+
+    def test_a_hostname_must_resolve_to_a_public_address(self) -> None:
+        local = [(2, 1, 6, "", ("127.0.0.1", 0))]
+        mapped = [(2, 1, 6, "", ("::ffff:127.0.0.1", 0, 0, 0))]
+        public = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        with patch("snugger.network.socket.getaddrinfo", return_value=local):
+            with self.assertRaises(NetworkPolicyError):
+                check_public_web_resolution("https://looks-public.example/page")
+        with patch("snugger.network.socket.getaddrinfo", return_value=mapped):
+            with self.assertRaises(NetworkPolicyError):
+                check_public_web_resolution("https://looks-public.example/page")
+        with patch("snugger.network.socket.getaddrinfo", return_value=public):
+            self.assertEqual(
+                check_public_web_resolution("https://example.com/article"),
+                "https://example.com/article",
+            )
 
     def test_model_catalogue_respects_private_mode(self) -> None:
         self.config.set("network_mode", "private")

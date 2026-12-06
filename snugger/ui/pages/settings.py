@@ -9,12 +9,14 @@ from __future__ import annotations
 import os
 import threading
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -29,6 +31,8 @@ from PySide6.QtWidgets import (
 )
 
 from ... import __version__
+from ...diagnostics import collect_diagnostics
+from ...knownfolders import documents
 from ...llm import (
     DEFAULT_BASE_URLS,
     DEFAULT_MODELS,
@@ -42,7 +46,7 @@ from ...llm import (
 from ...mailbox import test_connection
 from ...network import MODE_DESCRIPTIONS, MODE_LABELS, MODES, effective_mode
 from ...voice.audio import input_devices, output_devices
-from ...voice.tts import STYLE_PRESETS, VOICE_CHOICES, piper_available
+from ...voice.tts import STYLE_PRESETS, VOICE_CHOICES, voice_options
 from ..theme import (
     PALETTE,
     THEME_LABELS,
@@ -472,10 +476,19 @@ class SettingsPage(QWidget):
         voice_box = QVBoxLayout(voice_wrap)
         voice_box.setContentsMargins(0, 0, 0, 0)
         voice_box.setSpacing(4)
-        voice_box.addWidget(self._label("Character"))
+        options, using_piper = voice_options(VOICE_NOTES)
+        self._using_piper = using_piper
+        voice_box.addWidget(
+            self._label("Character" if using_piper else "Windows voice")
+        )
         self.voice = QComboBox()
-        current_voice = str(self.window.config.get("voice", VOICE_CHOICES["Alba"]))
-        for voice_id, note in VOICE_NOTES.items():
+        if using_piper:
+            current_voice = str(
+                self.window.config.get("voice", VOICE_CHOICES["Alba"])
+            )
+        else:
+            current_voice = str(self.window.config.get("sapi_voice", ""))
+        for voice_id, note in options:
             self.voice.addItem(note, voice_id)
         index = self.voice.findData(current_voice)
         self.voice.setCurrentIndex(index if index >= 0 else 0)
@@ -625,9 +638,10 @@ class SettingsPage(QWidget):
         self.floating_button = floating
         self.voice_status = QLabel("")
         self.voice_status.setObjectName("Tiny")
-        if not piper_available():
+        if not using_piper:
             self.voice_status.setText(
-                "Piper is not installed. The built-in Windows voice will be used."
+                "Using the Windows voice selected above. Tone and pace apply "
+                "to its rate."
             )
         actions.addWidget(preview)
         actions.addWidget(floating)
@@ -1306,7 +1320,42 @@ class SettingsPage(QWidget):
         line.setObjectName("Tiny")
         line.setWordWrap(True)
         body.addWidget(line)
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        diagnostics = PillButton("Save diagnostics", "download", "ghost")
+        diagnostics.setToolTip(
+            "Write a redacted zip with versions, table counts, safe settings and "
+            "the recent log."
+        )
+        diagnostics.clicked.connect(self._save_diagnostics)
+        actions.addWidget(diagnostics)
+        actions.addStretch(1)
+        body.addLayout(actions)
         return card
+
+    def _save_diagnostics(self) -> None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        suggested = documents() / "Snugger" / f"Snugger-diagnostics-{stamp}.zip"
+        target, _filter = QFileDialog.getSaveFileName(
+            self,
+            "Save diagnostics",
+            str(suggested),
+            "Zip archive (*.zip)",
+        )
+        if not target:
+            return
+        try:
+            path = collect_diagnostics(Path(target), self.window.config)
+        except OSError as exc:
+            self.window.notify("Diagnostics", f"The bundle was not written: {exc}")
+            return
+        self.window.store.log_activity(
+            "privacy", "saved a redacted diagnostics bundle", "safe"
+        )
+        self.window.notify(
+            "Diagnostics saved",
+            f"{path}\nReview the file before sharing it.",
+        )
 
     # ------------------------------------------------------------------ helpers
 
@@ -1365,23 +1414,25 @@ class SettingsPage(QWidget):
         style_id = str(self.style.currentData())
         input_device = self.input_device.currentData()
         output_device = self.output_device.currentData()
-        self.window.config.update(
-            {
-                "voice": voice_id,
-                "voice_label": self.voice.currentText().split("·")[0].strip(),
-                "voice_style": style_id,
-                "voice_rate": round(self.rate.value() / 100, 2),
-                "speak_replies": self.speak_toggle.isChecked(),
-                "input_device": input_device if input_device is not None else "",
-                "output_device": output_device if output_device is not None else "",
-                "wake_sensitivity": str(
-                    self.wake_sensitivity.currentData() or "balanced"
-                ),
-                "noise_suppression": self.noise_toggle.isChecked(),
-                "live_transcription": self.live_toggle.isChecked(),
-                "voice_followup": self.followup_toggle.isChecked(),
-            }
-        )
+        values: dict[str, object] = {
+            "voice_style": style_id,
+            "voice_rate": round(self.rate.value() / 100, 2),
+            "speak_replies": self.speak_toggle.isChecked(),
+            "input_device": input_device if input_device is not None else "",
+            "output_device": output_device if output_device is not None else "",
+            "wake_sensitivity": str(
+                self.wake_sensitivity.currentData() or "balanced"
+            ),
+            "noise_suppression": self.noise_toggle.isChecked(),
+            "live_transcription": self.live_toggle.isChecked(),
+            "voice_followup": self.followup_toggle.isChecked(),
+        }
+        if getattr(self, "_using_piper", True):
+            values["voice"] = voice_id
+            values["voice_label"] = str(self.voice.currentText())
+        else:
+            values["sapi_voice"] = voice_id
+        self.window.config.update(values)
         self.window.apply_voice_settings()
         self._flash_saved()
 
@@ -1842,7 +1893,12 @@ class SettingsPage(QWidget):
         if self._loading:
             return
         self._save_voice()
-        self.voice_status.setText("Preparing the voice. The first preview downloads a model.")
+        if getattr(self, "_using_piper", True):
+            self.voice_status.setText(
+                "Preparing the voice. The first preview downloads a model."
+            )
+        else:
+            self.voice_status.setText("Speaking with the selected Windows voice.")
         self.window.speaker.say(
             "Hello. This is how I sound. If this is too quick or too flat, change the "
             "character or the tone and try again."

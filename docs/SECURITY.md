@@ -8,6 +8,7 @@ security model, the limits, and how to report a problem.
 
 | Version | Supported |
 | --- | --- |
+| 1.1.x | Current release line |
 | 1.0.x | Best-effort security fixes |
 | Older or modified builds | Not supported |
 
@@ -78,11 +79,19 @@ results needed to answer; a local Ollama model keeps that content on the laptop.
 
 ### Public builds
 
-The public release is source plus a `requirements.txt` that excludes Piper. The
-packaging script excludes `config`, `data`, `profiles`, logs, databases,
-downloaded voices and virtual environments, and writes a SHA-256 checksum. Build
-the zip with `python scripts\package_release.py`; do not share a working folder
-that contains secrets or personal data.
+The public release is either the Windows installer/portable build or the source
+zip. Both exclude `config`, `data`, `profiles`, logs, databases, downloaded
+voices and virtual environments. Every artifact has a SHA-256 checksum.
+
+- `scripts\build_windows.py` builds the Python-free app with PyInstaller and
+  excludes Piper and owner-only packages. It ships LICENSE, COPYRIGHT, NOTICE and
+  the Qt LGPL/GPL texts; Qt stays dynamically linked and replaceable.
+- `scripts\package_release.py` builds the clean source zip.
+- `requirements-lock.txt` pins the shipped runtime. `pip-audit` must report no
+  known vulnerabilities before a release, and `scripts\make_sbom.py` records the
+  exact component list.
+- The installer is not code-signed yet. Check the published checksum before
+  running it, and treat a mismatched hash as hostile.
 
 No software can be guaranteed completely safe on every machine. The design
 reduces risk through confirmations, path limits, a read-only mail default and a

@@ -45,6 +45,7 @@ STYLE_PRESETS = {
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 _PIPER: bool | None = None
+_SAPI_VOICES: list[tuple[str, str]] | None = None
 
 
 class PiperUnavailable(RuntimeError):
@@ -66,6 +67,73 @@ def piper_available() -> bool:
         except Exception:
             _PIPER = False
     return _PIPER
+
+
+def sapi_voices() -> list[tuple[str, str]]:
+    """Return ``(token, description)`` for the installed Windows voices.
+
+    Empty on a machine where SAPI cannot be queried; the caller then shows a
+    single "System default" entry instead of pretending a choice exists.
+    """
+    global _SAPI_VOICES
+    if _SAPI_VOICES is not None:
+        return list(_SAPI_VOICES)
+    found: list[tuple[str, str]] = []
+    try:
+        import win32com.client
+
+        voice = win32com.client.Dispatch("SAPI.SpVoice")
+        for token in voice.GetVoices():
+            try:
+                found.append((str(token.Id), str(token.GetDescription())))
+            except Exception:
+                continue
+    except Exception:
+        found = []
+    _SAPI_VOICES = found
+    return list(found)
+
+
+def voice_options(
+    piper_notes: dict[str, str],
+) -> tuple[list[tuple[str, str]], bool]:
+    """Choose the real voice list for this build.
+
+    With Piper installed, keep the character presets. Without it, list the
+    Windows voices that will actually be used, so no visible choice is inert.
+    """
+    if piper_available():
+        return list(piper_notes.items()), True
+    windows = [("", "Windows default voice")]
+    windows.extend(sapi_voices())
+    return windows, False
+
+
+def sapi_rate(config: Config) -> int:
+    """Map pace and tone onto SAPI's -10..10 rate."""
+    style = STYLE_PRESETS.get(
+        str(config.get("voice_style", "warm")).lower(), STYLE_PRESETS["warm"]
+    )
+    try:
+        pace = float(config.get("voice_rate", 1.0) or 1.0)
+    except (TypeError, ValueError):
+        pace = 1.0
+    factor = max(0.5, pace) * float(style.get("rate", 1.0))
+    return max(-10, min(10, int(round((factor - 1.0) * 20))))
+
+
+def _apply_sapi_settings(voice, config: Config) -> None:
+    voice.Rate = sapi_rate(config)
+    token_id = str(config.get("sapi_voice", "") or "")
+    if not token_id:
+        return
+    try:
+        for token in voice.GetVoices():
+            if str(token.Id) == token_id:
+                voice.Voice = token
+                return
+    except Exception:
+        return
 
 
 def _clean_for_speech(text: str) -> str:
@@ -258,7 +326,7 @@ class Speaker:
 
         voice = win32com.client.Dispatch("SAPI.SpVoice")
         self._sapi_voice = voice
-        voice.Rate = 0
+        _apply_sapi_settings(voice, self.config)
         try:
             if self._cancelled(token):
                 return

@@ -61,7 +61,6 @@ BLOCKED_PARTS = {
     ".azure",
     ".gnupg",
     ".config",
-    "appdata",
     "login data",
     "cookies",
     "web data",

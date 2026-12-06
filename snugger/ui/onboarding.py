@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..llm import PROVIDER_LABELS, SECRET_NAMES
 from ..network import effective_mode
-from ..voice.tts import VOICE_CHOICES
+from ..voice.tts import VOICE_CHOICES, voice_options
 from . import icons
 from .pages.settings import KEY_HINTS, STYLE_NOTES, VOICE_NOTES
 from .theme import PALETTE, display_font, kicker_font
@@ -247,10 +247,17 @@ class Onboarding(QDialog):
             "standard build uses the built-in Windows voice; Piper is an optional "
             "owner-only extra.",
         )
-        layout.addWidget(self._field_label("Character"))
+        options, using_piper = voice_options(VOICE_NOTES)
+        self._using_piper = using_piper
+        layout.addWidget(
+            self._field_label("Character" if using_piper else "Windows voice")
+        )
         self.voice = QComboBox()
-        current = str(self.window.config.get("voice", VOICE_CHOICES["Alba"]))
-        for voice_id, note in VOICE_NOTES.items():
+        if using_piper:
+            current = str(self.window.config.get("voice", VOICE_CHOICES["Alba"]))
+        else:
+            current = str(self.window.config.get("sapi_voice", ""))
+        for voice_id, note in options:
             self.voice.addItem(note, voice_id)
         index = self.voice.findData(current)
         self.voice.setCurrentIndex(index if index >= 0 else 0)
@@ -451,9 +458,12 @@ class Onboarding(QDialog):
     def _preview(self) -> None:
         voice_id = str(self.voice.currentData())
         style = str(self.style.currentData())
-        self.window.config.update(
-            {"voice": voice_id, "voice_style": style, "voice_rate": 1.0}
-        )
+        values: dict[str, object] = {"voice_style": style, "voice_rate": 1.0}
+        if getattr(self, "_using_piper", True):
+            values["voice"] = voice_id
+        else:
+            values["sapi_voice"] = voice_id
+        self.window.config.update(values)
         self.window.speaker.say(
             "Hello. I'm Snugger. I'll keep the small things in order and ask before "
             "anything that matters."
@@ -487,26 +497,27 @@ class Onboarding(QDialog):
             self.window.assistant.llm.reset()
         voice_id = str(self.voice.currentData())
         cloud_on = self._switch_of(self.cloud).isChecked()
-        self.window.config.update(
-            {
-                "user_name": self.name.text().strip(),
-                "city": self.city.text().strip(),
-                "voice": voice_id,
-                "voice_label": self.voice.currentText().split("·")[0].strip(),
-                "voice_style": str(self.style.currentData()),
-                "voice_rate": 1.0,
-                "wake_enabled": self._switch_of(self.wake).isChecked(),
-                "speak_replies": self._switch_of(self.speak).isChecked(),
-                "cloud_enabled": cloud_on,
-                "network_mode": "cloud" if cloud_on else "private",
-                "confirm_actions": (
-                    "all"
-                    if self._switch_of(self.strict).isChecked()
-                    else "sensitive"
-                ),
-                "onboarding_done": True,
-            }
-        )
+        values: dict[str, object] = {
+            "user_name": self.name.text().strip(),
+            "city": self.city.text().strip(),
+            "voice_style": str(self.style.currentData()),
+            "voice_rate": 1.0,
+            "wake_enabled": self._switch_of(self.wake).isChecked(),
+            "speak_replies": self._switch_of(self.speak).isChecked(),
+            "cloud_enabled": cloud_on,
+            "network_mode": "cloud" if cloud_on else "private",
+            "confirm_actions": (
+                "all" if self._switch_of(self.strict).isChecked() else "sensitive"
+            ),
+            "onboarding_done": True,
+        }
+        if getattr(self, "_using_piper", True):
+            values["voice"] = voice_id
+            values["voice_label"] = str(self.voice.currentText())
+        else:
+            values["sapi_voice"] = voice_id
+            values["voice_label"] = str(self.voice.currentText())
+        self.window.config.update(values)
         self.window.set_autostart(self._switch_of(self.autostart).isChecked())
         self.accept()
 

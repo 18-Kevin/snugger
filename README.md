@@ -14,10 +14,11 @@ The interface is deliberately warm and paper-like: cream surfaces, terracotta
 accents, serif headings. It is not a dashboard, and it is not trying to look like
 one.
 
-**Download:** use the latest release zip and follow [docs/INSTALL.md](docs/INSTALL.md).
-The public build uses `requirements.txt` only and speaks with the built-in
-Windows voice. See [docs/PRIVACY.md](docs/PRIVACY.md) for exactly what stays
-local and [docs/PROVIDERS.md](docs/PROVIDERS.md) for API-key steps.
+**Download:** use the latest Windows installer or portable build and follow
+[docs/INSTALL.md](docs/INSTALL.md). The installed app needs no Python and speaks
+with the built-in Windows voice. See [docs/PRIVACY.md](docs/PRIVACY.md) for
+exactly what stays local and [docs/PROVIDERS.md](docs/PROVIDERS.md) for API-key
+steps.
 
 ---
 
@@ -86,8 +87,9 @@ on the laptop. The full data-flow map is in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Requirements
 
-- Windows 10 or 11
-- Python 3.11 or newer (tested on 3.14)
+- Windows 10 or 11, 64-bit
+- No Python needed for the installed or portable build
+- Python 3.11 or newer (tested on 3.14) only for a source run
 - A microphone and speakers for voice; the keyboard works without them
 - At least one model provider, or a local Ollama server
 - Internet for cloud providers, weather, news and web search; everything else
@@ -95,7 +97,14 @@ on the laptop. The full data-flow map is in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Install
 
-From the project folder, for the public build:
+The public installer copies the program to
+`%LOCALAPPDATA%\Programs\Snugger` and keeps settings and data in
+`%LOCALAPPDATA%\Snugger`, outside the program folder. It does not need Python or
+an administrator password. The portable zip runs from any folder; start it once
+with `Snugger.exe --portable` to keep its data beside the program. Full steps,
+checksums, upgrade and uninstall notes are in [docs/INSTALL.md](docs/INSTALL.md).
+
+To run from source instead, for the public build:
 
 ```powershell
 py -3 -m venv .venv
@@ -192,6 +201,8 @@ Notes:
 - Turn the wake phrase off to keep the microphone closed; Ctrl+Space and the
   mic button still work.
 - Without Piper, the voice settings still save, but the Windows voice is used.
+  Settings → Voice then lists the installed Windows voices instead of Piper
+  characters, and tone and pace adjust the Windows voice's rate.
 
 ## Email
 
@@ -248,6 +259,7 @@ Snugger/
   snugger/
     assistant.py            conversation loop and tool execution
     config.py               settings + DPAPI secret storage
+    diagnostics.py          redacted support bundle
     llm.py                  provider router and adapters
     localsearch.py          pages, tasks, mail, notes, files and actions
     mailbox.py              read-only IMAP, confirmed SMTP
@@ -265,14 +277,20 @@ Snugger/
   config/                   settings and encrypted secrets (ignored by git)
   data/                     database, logs, cache (ignored by git)
   docs/                     install, privacy, providers, ethics, security, maintenance
+  packaging/                PyInstaller spec, Inno Setup script, licence texts
   profiles/                 per-person config and data (ignored by git)
   scripts/make_assets.py    regenerates the icon set
-  scripts/package_release.py builds the clean public zip and checksum
+  scripts/package_release.py builds the clean source zip and checksum
+  scripts/build_windows.py  builds the Python-free app and installer
+  scripts/lock_dependencies.py pins the public runtime closure
+  scripts/make_sbom.py      writes the CycloneDX component list
   tests/                    unit and offscreen UI tests
 ```
 
-Writable state stays inside the project by default. Set `SNUGGER_HOME` to put
-`config` and `data` somewhere else.
+Provided you do not overwrite it, the original source run keeps writable state
+inside the project. An installed build uses `%LOCALAPPDATA%\Snugger`; a source
+or portable run keeps `config` and `data` next to the program unless
+`SNUGGER_HOME` points somewhere else.
 
 ## Tests
 
@@ -302,7 +320,11 @@ register the global hotkey, or touch your real data.
   and start again.
 - **Mail login rejected** — use an app password. Normal passwords are refused
   by Gmail and Outlook for IMAP.
-- **Logs** — `data\logs\snugger.log` (or the profile's `data\logs`).
+- **Something crashed or looks broken** — open Settings → About → **Save
+  diagnostics**, or run `Snugger.exe --diagnostics`. The redacted zip has
+  versions, table counts and the recent log, never keys, mail or conversations.
+- **Logs** — `data\logs\snugger.log` for a source or portable run,
+  `%LOCALAPPDATA%\Snugger\data\logs\snugger.log` when installed.
 
 ## License
 
