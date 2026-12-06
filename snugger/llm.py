@@ -1868,6 +1868,15 @@ class LLMClient:
             )
         return min(budgets) if budgets else 24_000
 
+    def configured_models(self) -> list[tuple[str, str]]:
+        """Models the user can select without changing the current privacy policy."""
+        order = ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom")
+        return [
+            (provider, self._model(provider))
+            for provider in order
+            if self._configured(provider) and self._provider_allowed(provider)
+        ]
+
     def providers(self) -> list[str]:
         """Return the providers a request may use, in order.
 
@@ -1879,17 +1888,7 @@ class LLMClient:
         chosen = str(
             self.config.get("llm_provider", DEFAULT_PROVIDER) or "auto"
         ).lower()
-        order: list[str] = []
-        if chosen in PROVIDER_LABELS and chosen != "auto":
-            order.append(chosen)
-        for name in ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom"):
-            if name not in order:
-                order.append(name)
-        available = [
-            name
-            for name in order
-            if self._configured(name) and self._provider_allowed(name)
-        ]
+        available = [provider for provider, _ in self.configured_models()]
         if chosen in PROVIDER_LABELS and chosen != "auto":
             if chosen not in available:
                 return []

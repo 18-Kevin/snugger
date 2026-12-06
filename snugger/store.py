@@ -334,9 +334,8 @@ class Store:
         return rows[0] if rows else None
 
     def _write(self, sql: str, params: Iterable[Any] = ()) -> int:
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.execute(sql, tuple(params))
-            self._conn.commit()
             return int(cur.lastrowid or 0)
 
     # ----------------------------------------------------------------- tasks
@@ -896,11 +895,15 @@ class Store:
         folder: str | None = None,
         favourite: bool | None = None,
         limit: int = 100,
+        *,
+        projects_only: bool = False,
     ) -> list[dict[str, Any]]:
         where = ["1 = 1"]
         params: list[Any] = []
         if not include_archived:
             where.append("c.archived = 0")
+        if projects_only:
+            where.append("c.project <> ''")
         if folder is not None:
             where.append("c.folder = ?")
             params.append(folder)
@@ -928,23 +931,27 @@ class Store:
         return [str(row["folder"]) for row in rows]
 
     def search_conversations(
-        self, query: str, limit: int = 30
+        self, query: str, limit: int = 30, *, projects_only: bool = False,
     ) -> list[dict[str, Any]]:
         text = (query or "").strip()
         if not text:
-            return self.list_conversations(include_archived=True, limit=limit)
+            return self.list_conversations(
+                include_archived=True, limit=limit, projects_only=projects_only,
+            )
         like = f"%{text}%"
+        project_filter = "AND c.project <> '' " if projects_only else ""
         return self._all(
             "SELECT c.*, "
             "(SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) "
             "AS message_count, "
             "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
             "AND m.content LIKE ? ORDER BY m.id DESC LIMIT 1) AS preview "
-            "FROM conversations c WHERE c.title LIKE ? OR EXISTS ("
+            "FROM conversations c WHERE (c.title LIKE ? OR c.project LIKE ? OR EXISTS ("
             "SELECT 1 FROM messages m WHERE m.conversation_id = c.id "
-            "AND m.content LIKE ?) "
-            "ORDER BY c.updated_at DESC, c.id DESC LIMIT ?",
-            (like, like, like, max(1, int(limit))),
+            "AND m.content LIKE ?)) "
+            + project_filter
+            + "ORDER BY c.updated_at DESC, c.id DESC LIMIT ?",
+            (like, like, like, like, max(1, int(limit))),
         )
 
     def delete_conversation(self, conversation_id: int) -> bool:

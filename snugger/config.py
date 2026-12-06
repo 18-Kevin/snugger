@@ -36,6 +36,7 @@ DEFAULTS: dict[str, Any] = {
     # After a spoken answer, listen again without the wake phrase.
     "voice_followup": False,
     "show_floating_assistant": False,
+    "show_mascot": True,
     "speak_replies": True,
     "voice": "en_GB-alba-medium",
     "voice_label": "Alba",

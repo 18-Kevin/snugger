@@ -2,42 +2,49 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QProgressBar,
     QScrollArea,
-    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from ...calculator import calculate_request
 from ...documents import MAX_FILE_BYTES, SUPPORTED_SUFFIXES
 from ...knownfolders import documents
 from ...safety import SafetyError, resolve_read_path
+from ...timeparse import human_when, parse_event_request
 from ...tools.base import ToolContext
 from .. import icons
 from ..conversations import ConversationPicker, MessageEditDialog, SummaryDialog
-from ..theme import PALETTE
+from ..mascot import Mascot
+from ..theme import PALETTE, display_font
 from ..utils import clear_layout
 from ..widgets import (
     Avatar,
-    Card,
     ChatBubble,
     IconButton,
-    PageHeader,
     PillButton,
     TypingIndicator,
 )
+from .calendar import EventFields
+
+log = logging.getLogger(__name__)
 
 
 class ChatMessages(QWidget):
@@ -94,35 +101,43 @@ class ChatPage(QWidget):
         self._attachments: list[Path] = []
         self.conversation_id = 0
         self._temporary = False
+        self._is_empty = True
+        self._awaiting_confirmation = False
+        self._event_fields: EventFields | None = None
+        self._schedule_card: QFrame | None = None
+        self._schedule_prompt = ""
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        header_wrap = QWidget()
-        header_layout = QVBoxLayout(header_wrap)
-        header_layout.setContentsMargins(34, 28, 34, 8)
-        self.header = PageHeader(
-            "Conversation",
-            "Talk to Snugger",
-            "Ask in your own words. The microphone is local; answers use the "
-            "provider you choose in Settings.",
-        )
-        search = PillButton("Search everything", "search", "ghost")
-        search.clicked.connect(self.window.open_search)
-        self.header.add_action(search)
-        self.conversations_button = PillButton("Conversations", "chat", "ghost")
-        self.conversations_button.clicked.connect(self.open_conversations)
-        self.header.add_action(self.conversations_button)
-        new_chat = PillButton("New chat", "refresh", "ghost")
-        new_chat.clicked.connect(self.new_chat)
-        self.header.add_action(new_chat)
-        header_layout.addWidget(self.header)
-        outer.addWidget(header_wrap)
+        self.title = QLabel()
+        self.title.setObjectName("ConversationTitle")
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        self.title.setMargin(12)
+        self.title.hide()
+        outer.addWidget(self.title)
+
+        self.empty_top = QWidget()
+        outer.addWidget(self.empty_top, 5)
+        self.welcome = QWidget()
+        welcome = QVBoxLayout(self.welcome)
+        welcome.setContentsMargins(16, 0, 16, 24)
+        welcome.setSpacing(16)
+        self.mascot = Mascot(68)
+        welcome.addWidget(self.mascot, 0, Qt.AlignmentFlag.AlignHCenter)
+        welcome_title = QLabel("What can I help you with?")
+        welcome_title.setObjectName("ChatGreeting")
+        welcome_title.setFont(display_font(30))
+        welcome_title.setWordWrap(True)
+        welcome_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        welcome.addWidget(welcome_title)
+        outer.addWidget(self.welcome)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setObjectName("ConversationScroll")
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.messages_host = ChatMessages()
         self.messages = QVBoxLayout(self.messages_host)
@@ -132,9 +147,9 @@ class ChatPage(QWidget):
         self.scroll.setWidget(self.messages_host)
         outer.addWidget(self.scroll, 1)
 
-        composer = QWidget()
-        composer_layout = QVBoxLayout(composer)
-        composer_layout.setContentsMargins(34, 4, 34, 22)
+        self.composer = QWidget()
+        composer_layout = QVBoxLayout(self.composer)
+        composer_layout.setContentsMargins(0, 3, 0, 18)
         composer_layout.setSpacing(6)
 
         self.connection = QFrame()
@@ -142,10 +157,7 @@ class ChatPage(QWidget):
         connection_layout = QHBoxLayout(self.connection)
         connection_layout.setContentsMargins(12, 8, 12, 8)
         connection_layout.setSpacing(8)
-        connection_text = QLabel(
-            "No AI provider is connected yet. Add a Gemini, ChatGPT, Claude or "
-            "local model key to start chatting."
-        )
+        connection_text = QLabel("Connect a model for chat. Math and scheduling work locally.")
         connection_text.setObjectName("Muted")
         connection_text.setWordWrap(True)
         connection_layout.addWidget(connection_text, 1)
@@ -155,7 +167,6 @@ class ChatPage(QWidget):
         )
         connection_layout.addWidget(connection_button)
         self.connection.hide()
-        composer_layout.addWidget(self.connection)
 
         self.temp_banner = QFrame()
         self.temp_banner.setObjectName("FlatCard")
@@ -186,60 +197,71 @@ class ChatPage(QWidget):
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("Tiny")
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setWordWrap(True)
         composer_layout.addWidget(self.status_label)
 
-        box = Card(padding=10)
-        box_layout = QHBoxLayout()
-        box_layout.setContentsMargins(4, 0, 4, 0)
-        box_layout.setSpacing(6)
+        box = QFrame()
+        self.prompt_box = box
+        box.setObjectName("ChatComposer")
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(10, 9, 10, 8)
+        box_layout.setSpacing(3)
         self.input = ChatInput()
-        self.input.setPlaceholderText("Message Snugger…")
+        self.input.setObjectName("ChatPrompt")
+        self.input.setPlaceholderText("Ask Snugger anything…")
         self.input.setAccessibleName("Message Snugger")
+        self.input.setToolTip("Enter to send · Shift+Enter for a new line")
         self.input.setAcceptRichText(False)
-        self.input.setFixedHeight(48)
+        self.input.setFixedHeight(44)
         self.input.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.input.send_requested.connect(self.send)
         self.input.textChanged.connect(self._resize_input)
-        attach_button = IconButton("paperclip", "Attach a local file", 38)
-        attach_button.clicked.connect(self.attach_file)
-        box_layout.addWidget(attach_button)
-        box_layout.addWidget(self.input, 1)
-        search_button = IconButton("search", "Search everything (Ctrl+K)", 38)
-        search_button.clicked.connect(self.window.open_search)
-        box_layout.addWidget(search_button)
+        box_layout.addWidget(self.input)
+
+        tools = QHBoxLayout()
+        tools.setSpacing(5)
+        self.tools_button = IconButton("plus", "Attachments and tools", 36)
+        self.tools_button.clicked.connect(self.open_tools_menu)
+        tools.addWidget(self.tools_button)
+        self.model_button = PillButton("Auto")
+        self.model_button.setAccessibleName("Model and reasoning")
+        self.model_button.clicked.connect(
+            lambda: self.window.open_intelligence_menu(self.model_button)
+        )
+        tools.addWidget(self.model_button)
+        tools.addStretch(1)
+        self.working_mascot = Mascot(30)
+        tools.addWidget(self.working_mascot)
         self.level_bar = QProgressBar()
         self.level_bar.setObjectName("Meter")
         self.level_bar.setRange(0, 100)
         self.level_bar.setTextVisible(False)
-        self.level_bar.setFixedSize(52, 6)
+        self.level_bar.setFixedSize(38, 5)
         self.level_bar.setToolTip("Microphone level")
         self.level_bar.hide()
-        box_layout.addWidget(self.level_bar)
-        self.stop_speaking_button = PillButton("Stop", "stop", "quiet")
-        self.stop_speaking_button.setFixedHeight(38)
-        self.stop_speaking_button.setToolTip(
-            "Stop speaking (or tap the mic to interrupt and listen)"
-        )
+        tools.addWidget(self.level_bar)
+        self.stop_speaking_button = IconButton("stop", "Stop speaking", 34)
         self.stop_speaking_button.clicked.connect(self.window.stop_speaking)
         self.stop_speaking_button.hide()
-        box_layout.addWidget(self.stop_speaking_button)
-        self.mic_button = IconButton("mic", "Talk to Snugger (Ctrl+Space)", 38)
+        tools.addWidget(self.stop_speaking_button)
+        self.mic_button = PillButton("Voice", "mic")
+        self.mic_button.setToolTip("Talk to Snugger (Ctrl+Space)")
         self.mic_button.clicked.connect(self.window.listen_now)
-        box_layout.addWidget(self.mic_button)
-        self.send_button = PillButton("Send", "send", "primary")
+        tools.addWidget(self.mic_button)
+        self.send_button = PillButton("", "send-up", "primary")
+        self.send_button.setObjectName("ChatSend")
+        self.send_button.setFixedSize(40, 36)
+        self.send_button.setAccessibleName("Send")
+        self.send_button.setToolTip("Send")
         self.send_button.clicked.connect(self._send_or_stop)
-        box_layout.addWidget(self.send_button)
-        box.body.addLayout(box_layout)
+        tools.addWidget(self.send_button)
+        box_layout.addLayout(tools)
         composer_layout.addWidget(box)
-
-        hint = QLabel(
-            "Enter to send  ·  Shift+Enter for a new line  ·  Ctrl+K to search  "
-            "·  Ctrl+Space to talk"
-        )
-        hint.setObjectName("Tiny")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        composer_layout.addWidget(hint)
-        outer.addWidget(composer)
+        composer_layout.addWidget(self.connection)
+        outer.addWidget(self.composer, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.empty_bottom = QWidget()
+        outer.addWidget(self.empty_bottom, 6)
 
         self.reply_ready.connect(self._on_reply)
         self.status_changed.connect(self._on_status)
@@ -254,38 +276,64 @@ class ChatPage(QWidget):
     # ---------------------------------------------------------------- history
 
     def _refresh_header(self) -> None:
-        if self._temporary:
-            self.header.set_subtitle(
-                "Temporary conversation · messages stay in memory only and are "
-                "gone when you leave or quit."
-            )
-            self.temp_banner.show()
-            return
-        self.temp_banner.hide()
-        conversation = (
-            self.window.store.get_conversation(self.conversation_id)
-            if self.conversation_id
-            else None
-        )
-        if conversation is None:
-            self.header.set_subtitle(
-                "Ask in your own words. The microphone is local; answers use the "
-                "provider you choose in Settings."
-            )
-            return
-        bits = [f"“{conversation.get('title') or 'Conversation'}”"]
-        if conversation.get("folder"):
-            bits.append(str(conversation["folder"]))
-        if conversation.get("project"):
-            bits.append(f"Project: {conversation['project']}")
-        if conversation.get("summary"):
-            bits.append("summarised")
-        self.header.set_subtitle(
-            " · ".join(bits)
-            + " — the microphone is local; answers use your chosen provider."
-        )
+        self.temp_banner.setVisible(self._temporary)
+        conversation = self.window.store.get_conversation(self.conversation_id) if self.conversation_id else None
+        label = "Temporary chat" if self._temporary else str((conversation or {}).get("title") or "")
+        project = (conversation or {}).get("project")
+        if project and project != label:
+            label = f"{project}  /  {label}"
+        self._conversation_title = label
+        self.title.setText(label)
+        if getattr(self.window, "pages", {}).get("chat") is self:
+            self.window.refresh_chat_shell()
+
+    def _set_empty(self, empty: bool) -> None:
+        self._is_empty = empty
+        for widget in (self.empty_top, self.empty_bottom):
+            widget.setVisible(empty)
+        self.welcome.setVisible(empty and self._schedule_card is None)
+        self.scroll.setVisible(not empty)
+        self.title.setVisible(not empty and bool(self._conversation_title))
+        self.refresh_mascot()
+
+    def set_confirmation_pending(self, pending: bool) -> None:
+        self._awaiting_confirmation = pending
+        self.refresh_mascot()
+
+    def refresh_mascot(self) -> None:
+        enabled = bool(self.window.config.get("show_mascot", True))
+        status = self.status_label.text().lower()
+        voice_state = self.window._voice_state
+        speech_state = self.window._speech_state
+        if speech_state == "speaking":
+            state = "Speaking"
+        elif voice_state == "listening":
+            state = "Listening"
+        elif status.startswith("using") and any(word in status for word in ("research", "search", "page")):
+            state = "Researching"
+        elif status.startswith("stopping"):
+            state = "Stopping"
+        elif self._busy:
+            state = "Working" if status.startswith("using") else "Thinking"
+        else:
+            state = "Ready" if self._is_empty else "Response complete"
+        if self._awaiting_confirmation:
+            state = "Awaiting your confirmation"
+        self.mascot.setVisible(enabled and self._is_empty)
+        self.working_mascot.setVisible(enabled and not self._is_empty and state != "Ready")
+        self.mascot.set_state(state)
+        self.working_mascot.set_state(state)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        width = min(720, max(1, self.width() - 54))
+        self.composer.setFixedWidth(width)
+        side = max(24, (self.width() - 760) // 2)
+        self.messages.setContentsMargins(side, 10, side, 20)
+        self.title.setContentsMargins(side, 0, side, 0)
 
     def _load_history(self) -> None:
+        self._close_schedule()
         clear_layout(self.messages)
         self._stream_bubble = None
         self._last_answer_bubble = None
@@ -293,14 +341,15 @@ class ChatPage(QWidget):
         self._followup_row = None
         if self._temporary:
             self._refresh_header()
-            self._add_welcome()
+            self._set_empty(True)
             return
         self.conversation_id = self.window.store.active_conversation_id()
         self._refresh_header()
         rows = self.window.store.conversation_messages(self.conversation_id, 200)
         if not rows:
-            self._add_welcome()
+            self._set_empty(True)
             return
+        self._set_empty(False)
         for row in rows:
             timestamp = str(row.get("created_at", ""))[11:16]
             self._add_bubble(
@@ -332,6 +381,7 @@ class ChatPage(QWidget):
         self._spoken_request = False
         self._remove_followups()
         self._refresh_header()
+        self._set_empty(not rows)
         for row in rows:
             role = str(row.get("role") or "assistant")
             text = str(row.get("text") or "")
@@ -343,7 +393,7 @@ class ChatPage(QWidget):
             if role == "assistant":
                 self._last_answer_bubble = bubble
         if not rows:
-            self._add_welcome()
+            self._set_empty(True)
         self._scroll_bottom()
 
     def stop_reply(self) -> None:
@@ -357,40 +407,35 @@ class ChatPage(QWidget):
         if not self.window.store.set_active_conversation(int(conversation_id)):
             self.window.notify("Conversation", "That conversation no longer exists.")
             return
+        switching = self._temporary or self.conversation_id != int(conversation_id)
+        if switching:
+            self._save_draft()
+            self.window.assistant.clear_ephemeral()
         self._temporary = False
         self.conversation_id = int(conversation_id)
         self._last_user_message = ""
         self.status_label.setText("")
         self._load_history()
+        if switching:
+            self._restore_draft()
 
-    def _add_welcome(self) -> None:
-        welcome = Card(padding=22)
-        title = QLabel("What can I take off your plate?")
-        title.setStyleSheet("font-family: Georgia; font-size: 22px;")
-        body = QLabel(
-            "Ask me to check the laptop, sort the inbox, set a reminder, open an app, "
-            "or make a plan for the day. I will ask before anything risky."
-        )
-        body.setObjectName("Muted")
-        body.setWordWrap(True)
-        body.setMaximumWidth(560)
-        welcome.body.addWidget(title)
-        welcome.body.addWidget(body)
+    @property
+    def is_temporary(self) -> bool:
+        return self._temporary
 
-        chips = QHBoxLayout()
-        chips.setSpacing(7)
-        for text, prompt in (
-            ("What's on today?", "What is on my plate today?"),
-            ("Check my inbox", "Check my inbox and tell me what needs attention."),
-            ("Set a reminder", "Set a reminder for tomorrow at 9am to review my tasks."),
-            ("Open Spotify", "Open Spotify."),
-        ):
-            chip = PillButton(text, variant="chip")
-            chip.clicked.connect(lambda _checked=False, p=prompt: self.send(p))
-            chips.addWidget(chip)
-        chips.addStretch(1)
-        welcome.body.addLayout(chips)
-        self.messages.addWidget(welcome)
+    def _save_draft(self) -> None:
+        if not self._temporary and self.conversation_id:
+            draft = self.input.toPlainText()
+            if draft.strip() or self._attachments:
+                self.window.chat_drafts[self.conversation_id] = (draft, list(self._attachments))
+            else:
+                self.window.chat_drafts.pop(self.conversation_id, None)
+
+    def _restore_draft(self) -> None:
+        draft, attachments = self.window.chat_drafts.pop(self.conversation_id, ("", []))
+        self.input.setPlainText(draft)
+        self._attachments = attachments
+        self._refresh_attachments()
 
     def _add_bubble(
         self,
@@ -400,6 +445,7 @@ class ChatPage(QWidget):
         meta: str = "",
         message_id: int = 0,
     ) -> ChatBubble:
+        self._set_empty(False)
         bubble = ChatBubble(role, text, timestamp, meta, message_id)
         bubble.edit_requested.connect(self._edit_message)
         bubble.branch_requested.connect(self._branch_message)
@@ -451,20 +497,22 @@ class ChatPage(QWidget):
 
     def refresh_connection(self) -> None:
         connected = self.window.assistant.llm.has_any_provider()
-        self.connection.setVisible(not connected)
-        self.send_button.setEnabled(connected and not self._busy)
-        self.input.setEnabled(connected and not self._busy)
+        self.connection.setVisible(not connected and self._schedule_card is None)
+        self.input.setReadOnly(self._busy)
+        if not self._busy:
+            self.send_button.setEnabled(True)
 
     def _send_or_stop(self) -> None:
         if self._busy:
             self._stop_event.set()
             self.status_label.setText("Stopping…")
             self.send_button.setEnabled(False)
+            self.refresh_mascot()
             return
         self.send()
 
     def send(self, text: str | None = None, spoken: bool = False) -> None:
-        if self._busy:
+        if self._busy or self._schedule_card is not None:
             return
         if isinstance(text, bool):
             text = None
@@ -473,10 +521,14 @@ class ChatPage(QWidget):
             return
         if not message:
             message = "Please review the attached file(s)."
-        if not self.window.assistant.llm.has_any_provider():
-            self.window.open_provider_settings()
+        event = parse_event_request(message) if not self._attachments else None
+        if event is not None:
+            self._open_schedule(*event, prompt=message)
             return
         prompt = self._with_attachments(message)
+        if not self.window.assistant.llm.has_any_provider() and calculate_request(prompt) is None:
+            self.window.open_provider_settings()
+            return
         display = message
         if self._attachments:
             names = ", ".join(path.name for path in self._attachments)
@@ -498,6 +550,127 @@ class ChatPage(QWidget):
         self._scroll_bottom()
         self._clear_attachments()
         self._kickoff(prompt, True)
+
+    def open_tools_menu(self) -> None:
+        menu = QMenu(self.tools_button)
+        menu.addAction("Attach a document…", self.attach_file).setEnabled(not self._busy)
+        menu.addAction("Schedule an event…", lambda: self._open_schedule()).setEnabled(not self._busy)
+        menu.addSection("Start with a prompt")
+        for label, prompt in (
+            ("Search the web", "Search the web for "),
+            ("Research with sources", "Research the following and cite your sources: "),
+            ("Study and learn", "Help me learn "),
+            ("Set a reminder", "Remind me "),
+            ("Review a document", "Help me review the attached document. "),
+        ):
+            action = menu.addAction(label)
+            action.setEnabled(not self._busy)
+            action.triggered.connect(lambda _checked, text=prompt: self._draft_prompt(text))
+        menu.addSeparator()
+        panels = menu.addMenu("Open workspace tools")
+        for label, name in (
+            ("Overview", "home"), ("Calendar", "calendar"), ("Tasks", "tasks"),
+            ("Inbox", "mail"), ("Files", "files"), ("Activity", "activity"),
+        ):
+            panels.addAction(label, lambda key=name: self.window.show_page(key))
+        menu.exec(self.tools_button.mapToGlobal(self.tools_button.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def _open_schedule(
+        self, title: str = "", starts_at: datetime | None = None, *, prompt: str = "",
+    ) -> None:
+        if self._busy or self._schedule_card is not None:
+            return
+        self.window.cancel_voice_followup(reset_count=True)
+        self._schedule_prompt = prompt
+        self.status_label.clear()
+        card = QFrame()
+        card.setObjectName("ChatComposer")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+        heading = QLabel("Schedule an event")
+        heading.setFont(display_font(17))
+        layout.addWidget(heading)
+        draft = None
+        if starts_at is not None:
+            draft = {
+                "title": title,
+                "starts_at": starts_at.isoformat(),
+                "ends_at": (starts_at + timedelta(hours=1)).isoformat(),
+            }
+        fields = EventFields(event=draft, compact=True)
+        layout.addWidget(fields)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = PillButton("Cancel", variant="ghost")
+        cancel.clicked.connect(self.cancel_schedule)
+        buttons.addWidget(cancel)
+        save = PillButton("Save to calendar", "check", "primary")
+        save.clicked.connect(self._save_schedule)
+        buttons.addWidget(save)
+        layout.addLayout(buttons)
+
+        self._event_fields = fields
+        self._schedule_card = card
+        self.prompt_box.hide()
+        self.welcome.hide()
+        composer_layout = self.composer.layout()
+        composer_layout.insertWidget(composer_layout.indexOf(self.prompt_box), card)
+        card.show()
+        self.refresh_connection()
+        fields.title.setFocus()
+
+    def cancel_schedule(self) -> bool:
+        if self._schedule_card is None:
+            return False
+        self._close_schedule()
+        self.focus_input()
+        return True
+
+    def _close_schedule(self) -> None:
+        if self._schedule_card is not None:
+            self._schedule_card.hide()
+            self.composer.layout().removeWidget(self._schedule_card)
+            self._schedule_card.deleteLater()
+            self._schedule_card = None
+            self._event_fields = None
+            self._schedule_prompt = ""
+            self.prompt_box.show()
+            self.welcome.setVisible(self._is_empty)
+            self.refresh_connection()
+
+    def _save_schedule(self) -> None:
+        fields = self._event_fields
+        if fields is None:
+            return
+        values = fields.read()
+        if values is None:
+            return
+        try:
+            self.window.store.add_event(**values)
+        except sqlite3.Error:
+            log.exception("Could not save the calendar event")
+            fields.error.setText("Couldn't save this event. Your draft is still here.")
+            fields.error.show()
+            return
+        if self._schedule_prompt and self.input.toPlainText().strip() == self._schedule_prompt:
+            self.input.clear()
+        self._close_schedule()
+        self.status_label.setText(
+            f"Saved {values['title']} to your calendar · {human_when(values['starts_at'])}"
+        )
+        self.window.refresh("calendar")
+        self.window.refresh("home")
+        self.focus_input()
+
+    def _draft_prompt(self, prompt: str) -> None:
+        if not self.input.toPlainText().strip():
+            self.input.setPlainText(prompt)
+            cursor = self.input.textCursor()
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            self.input.setTextCursor(cursor)
+        self.input.setFocus()
 
     # ------------------------------------------------------------- attachments
 
@@ -706,6 +879,7 @@ class ChatPage(QWidget):
 
     def _on_status(self, status: str) -> None:
         self.status_label.setText(status)
+        self.refresh_mascot()
 
     def _on_failed(self, error: str) -> None:
         self._on_stream_reset()
@@ -794,18 +968,16 @@ class ChatPage(QWidget):
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        connected = self.window.assistant.llm.has_any_provider()
-        self.input.setEnabled(connected and not busy)
-        self.input.setVisible(True)
-        if busy:
-            self.send_button.setText("Stop")
-            self.send_button.setIcon(icons.icon("stop", PALETTE["card"], 16))
-            self.send_button.setEnabled(True)
-        else:
-            self.send_button.setText("Send")
-            self.send_button.setIcon(icons.icon("send", PALETTE["card"], 16))
-            self.send_button.setEnabled(connected)
-        if not busy:
+        self.input.setReadOnly(busy)
+        label = "Stop generation" if busy else "Send"
+        self.send_button.setText("Stop" if busy else "")
+        self.send_button.setFixedWidth(74 if busy else 40)
+        self.send_button.setAccessibleName(label)
+        self.send_button.setToolTip(label)
+        self.send_button.setIcon(icons.icon("stop" if busy else "send-up", PALETTE["primary_text"], 16))
+        self.send_button.setEnabled(True)
+        self.refresh_mascot()
+        if not busy and self.window.current_page == "chat":
             self.input.setFocus()
 
     # ---------------------------------------------------------------- typing
@@ -836,36 +1008,42 @@ class ChatPage(QWidget):
 
     # --------------------------------------------------------------- actions
 
-    def open_conversations(self) -> None:
+    def open_conversations(self, *, projects_only: bool = False) -> None:
         if self._busy:
             return
-        ConversationPicker(self.window).exec()
+        ConversationPicker(self.window, projects_only=projects_only).exec()
+        self._refresh_header()
 
     def new_chat(self) -> None:
         if self._busy:
             return
         self.window.cancel_voice_followup(reset_count=True)
         self._spoken_request = False
+        self._save_draft()
         self.window.assistant.clear_ephemeral()
         self._temporary = False
         self._last_user_message = ""
         self._remove_followups()
-        if self.conversation_id:
-            existing = self.window.store.get_conversation(self.conversation_id)
-            if existing is not None:
-                rows = self.window.store.conversation_messages(self.conversation_id)
-                if not rows:
-                    self._load_history()
-                    self.status_label.setText("")
-                    return
-        self.conversation_id = self.window.store.create_conversation()
+        current = self.window.store.get_conversation(self.conversation_id) if self.conversation_id else None
+        if (
+            current is None or current.get("project")
+            or self.conversation_id in self.window.chat_drafts
+            or self.window.store.conversation_messages(self.conversation_id, limit=1)
+        ):
+            self.conversation_id = self.window.store.create_conversation()
+        self.input.clear()
+        self._clear_attachments()
         self._load_history()
         self.status_label.setText("")
+        self.input.setFocus()
 
     def new_temporary(self) -> None:
         if self._busy:
             return
+        self._save_draft()
         self.window.assistant.clear_ephemeral()
+        self.input.clear()
+        self._clear_attachments()
         self._temporary = True
         self.conversation_id = 0
         self._last_user_message = ""

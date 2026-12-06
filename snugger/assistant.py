@@ -7,6 +7,7 @@ import threading
 from datetime import datetime
 from typing import Any, Callable
 
+from .calculator import calculate_request
 from .config import Config
 from .context import (
     condensed_summary,
@@ -288,6 +289,9 @@ Things you already know about the person:
         if not text:
             return "I didn't catch that."
         with self._lock:
+            if ctx.stop_event.is_set():
+                return "Stopped."
+            local_reply = calculate_request(text)
             if persist:
                 conversation_id = int(
                     conversation_id or self.store.active_conversation_id()
@@ -299,6 +303,14 @@ Things you already know about the person:
                 conversation = None
                 conversation_id = 0
                 self._ephemeral_history.append({"role": "user", "text": text})
+            if local_reply is not None:
+                if persist:
+                    self.store.add_message("assistant", local_reply, conversation_id)
+                else:
+                    self._ephemeral_history.append({"role": "assistant", "text": local_reply})
+                if on_meta:
+                    on_meta("Calculated locally", False)
+                return local_reply
             history, system = self._context(
                 text, conversation_id, conversation, persist
             )

@@ -87,10 +87,12 @@ class ConversationPicker(QDialog):
         ("all", "All"),
     )
 
-    def __init__(self, window) -> None:
+    def __init__(self, window, *, projects_only: bool = False) -> None:
         super().__init__(window)
         self.window = window
-        self.setWindowTitle("Conversations")
+        self.projects_only = projects_only
+        title = "Projects" if projects_only else "Conversations"
+        self.setWindowTitle(title)
         self.setModal(True)
         self.resize(780, 620)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
@@ -99,12 +101,12 @@ class ConversationPicker(QDialog):
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(10)
 
-        heading = QLabel("Conversations")
+        heading = QLabel(title)
         heading.setFont(display_font(22))
         layout.addWidget(heading)
         hint = QLabel(
-            "Everything here is stored on this laptop. Temporary conversations "
-            "are never added to this list."
+            "Open an earlier project or start one with its own conversation and instructions."
+            if projects_only else "Browse your saved conversations."
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
@@ -113,7 +115,7 @@ class ConversationPicker(QDialog):
         filters = QHBoxLayout()
         filters.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search titles and message text…")
+        self.search.setPlaceholderText("Search projects…" if projects_only else "Search titles and messages…")
         self.search.textChanged.connect(self._schedule)
         filters.addWidget(self.search, 1)
         self.filter = QComboBox()
@@ -130,7 +132,7 @@ class ConversationPicker(QDialog):
         self.list.setObjectName("ConversationList")
         self.list.setFrameShape(QFrame.Shape.NoFrame)
         self.list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
-        self.list.itemDoubleClicked.connect(lambda _item: self._open())
+        self.list.itemActivated.connect(lambda _item: self._open())
         self.list.itemSelectionChanged.connect(self._sync_buttons)
         self.list.setStyleSheet(
             f"QListWidget#ConversationList {{ background: transparent; border: none; }}"
@@ -148,12 +150,13 @@ class ConversationPicker(QDialog):
         primary.setSpacing(8)
         self.open_button = PillButton("Open", "chat", "primary")
         self.open_button.clicked.connect(self._open)
-        new_button = PillButton("New chat", "plus", "ghost")
+        new_button = PillButton("New project" if projects_only else "New chat", "plus", "ghost")
         new_button.clicked.connect(self._new)
-        temporary = PillButton("Temporary", "sparkle", "ghost")
-        temporary.clicked.connect(self._temporary)
         primary.addWidget(new_button)
-        primary.addWidget(temporary)
+        if not projects_only:
+            temporary = PillButton("Temporary", "sparkle", "ghost")
+            temporary.clicked.connect(self._temporary)
+            primary.addWidget(temporary)
         primary.addStretch(1)
         primary.addWidget(self.open_button)
         layout.addLayout(primary)
@@ -219,11 +222,11 @@ class ConversationPicker(QDialog):
         query = self.search.text().strip()
         folder = self.folder.currentData()
         if query:
-            rows = self.window.store.search_conversations(query, 200)
+            rows = self.window.store.search_conversations(query, 200, projects_only=self.projects_only)
         else:
             include_archived = mode in {"archived", "all"}
             rows = self.window.store.list_conversations(
-                include_archived=include_archived, limit=300
+                include_archived=include_archived, limit=300, projects_only=self.projects_only
             )
         if mode == "active":
             rows = [row for row in rows if not row.get("archived")]
@@ -246,9 +249,8 @@ class ConversationPicker(QDialog):
             item.setSizeHint(ConversationRow(conversation).sizeHint())
             self.list.addItem(item)
             self.list.setItemWidget(item, ConversationRow(conversation))
-        self.count.setText(
-            f"{len(rows)} conversation{'s' if len(rows) != 1 else ''}"
-        )
+        unit = "project" if self.projects_only else "conversation"
+        self.count.setText(f"{len(rows)} {unit}{'s' if len(rows) != 1 else ''}")
         if selected:
             for index in range(self.list.count()):
                 item = self.list.item(index)
@@ -306,9 +308,19 @@ class ConversationPicker(QDialog):
         self.window.pages["chat"].load_conversation(conversation_id)
 
     def _new(self) -> None:
+        if self.projects_only:
+            dialog = ProjectDialog({}, self, require_name=True)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            project, context = dialog.values()
+            conversation_id = self.window.store.create_conversation(
+                title=project, project=project, project_context=context,
+            )
+            self.accept()
+            self.window.open_conversation(conversation_id)
+            return
         self.accept()
-        self.window.show_page("chat")
-        self.window.pages["chat"].new_chat()
+        self.window.new_conversation()
 
     def _temporary(self) -> None:
         self.accept()
@@ -471,9 +483,11 @@ class MessageEditDialog(QDialog):
 
 
 class ProjectDialog(QDialog):
-    def __init__(self, conversation: dict, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, conversation: dict, parent: QWidget | None = None, *, require_name: bool = False,
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Project context")
+        self.setWindowTitle("New project" if require_name else "Project context")
         self.setModal(True)
         self.resize(600, 460)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
@@ -508,7 +522,10 @@ class ProjectDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel = PillButton("Cancel", variant="ghost")
-        save = PillButton("Save", "check", "primary")
+        save = PillButton("Create project" if require_name else "Save", "check", "primary")
+        if require_name:
+            save.setEnabled(bool(self.name.text().strip()))
+            self.name.textChanged.connect(lambda text: save.setEnabled(bool(text.strip())))
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self.accept)
         buttons.addWidget(cancel)

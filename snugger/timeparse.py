@@ -43,6 +43,11 @@ _DAY_PREFIX_RE = re.compile(
     r"^(?P<day>today|tomorrow|next\s+[a-z]+|[a-z]+)(?:\s+(?:at|@))?\s*(?P<rest>.*)$",
     re.I,
 )
+_EVENT_REQUEST_RE = re.compile(
+    r"^(?:please\s+)?schedule\s+(?P<title>[^\n?!;]{1,180}?)\s+"
+    r"(?P<day>today|tomorrow)(?:\s+at\s+(?P<clock>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?[.?!]?$",
+    re.I,
+)
 
 
 def _at(dt: datetime, hour: int, minute: int) -> datetime:
@@ -182,6 +187,20 @@ def human_when(value: datetime | str | None, now: datetime | None = None) -> str
     else:
         day = value.strftime("%b %d")
     return f"{day} · {clock}"
+
+
+def parse_event_request(text: str, base: datetime | None = None) -> tuple[str, datetime] | None:
+    """Recognize a simple scheduling request for an editable local draft."""
+    match = _EVENT_REQUEST_RE.fullmatch(text.strip())
+    if match is None:
+        return None
+    clock = match.group("clock")
+    if clock and _parse_time_only(clock) is None:
+        return None
+    when = parse_when(match.group("day") + (f" at {clock}" if clock else ""), base)
+    if when is None:
+        return None
+    return match.group("title").strip(), when
 
 
 def iso(value: datetime | None) -> str | None:

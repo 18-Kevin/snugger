@@ -37,3 +37,18 @@ This audit uses the 33 sections recovered from the OpenCode conversation export 
 | 31. Workflow | Reconstructed source and new work have separate Git checkpoints. The status document records tested behavior and unresolved dependencies. |
 | 32. Non-negotiable requirements | Private data stays out of packaging, impactful actions retain explicit permissions, and build evidence is recorded separately. Live provider use requires the owner's credentials and the chosen provider settings. |
 | 33. Final experience | 1.1 is a concrete desktop assistant with improved retrieval, distribution, and routine support. The full multimodal personal agent remains a development objective. |
+
+## Chat-first development checkpoint
+
+The desktop now opens in chat with a minimal sidebar, searchable projects,
+composer tools, provider and reasoning controls, and an optional mascot.
+The calculator answers basic arithmetic without a provider. Simple scheduling
+requests open a date and time form in the conversation and save to the local
+calendar on explicit confirmation. Project instructions are stored with the
+conversation, and unsent text and attachments follow their own conversation
+while the application is open.
+
+Specialist agent coordination, crash-resumable jobs, editable artifact panels,
+advanced academic computation, capability-based routing and an approved
+signature voice remain open. The Windows audio paths need real-device testing.
+See [development status](V1.1-STATUS.md) for verification and handoff details.

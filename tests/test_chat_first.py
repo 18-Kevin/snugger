@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.qtapp import APP
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QPushButton
+
+from snugger.calculator import calculate_request
+from snugger.config import Config
+from snugger.store import Store
+from snugger.timeparse import parse_event_request
+from snugger.tools import build_registry
+from snugger.ui.conversations import ConversationPicker
+from snugger.window import MainWindow
+
+
+class LocalRequestTests(unittest.TestCase):
+    def test_calculator_exact_arithmetic_and_rejections(self) -> None:
+        self.assertEqual(calculate_request("What is 0.1 + 0.2?"), "**0.1 + 0.2 = 3/10**")
+        self.assertEqual(calculate_request("6 × (4 + 3)"), "**6 × (4 + 3) = 42**")
+        self.assertEqual(calculate_request("3² + 1"), "**3^2 + 1 = 10**")
+        for phrase in ("7/0", "2^(2^8)", "[1][0]", "1..2", "2+2 please", "name(1)"):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(calculate_request(phrase))
+
+    def test_schedule_recognizes_editable_local_time(self) -> None:
+        base = datetime(2026, 12, 31, 10)
+        self.assertEqual(
+            parse_event_request("Schedule my mathematics class tomorrow at 3:30 pm", base),
+            ("my mathematics class", datetime(2027, 1, 1, 15, 30)),
+        )
+        self.assertIsNone(parse_event_request("Show tomorrow's schedule", base))
+        self.assertIsNone(parse_event_request("Schedule music tomorrow at 25:30", base))
+
+
+class ChatFirstTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.config = Config(config_dir=Path(root) / "config")
+        self.config.set("network_mode", "offline", save=False)
+        self.config.set("speak_replies", False, save=False)
+        self.store = Store(Path(root) / "test.db")
+        self.addCleanup(self.store.close)
+        self.window = MainWindow(self.config, self.store, build_registry())
+        self.addCleanup(self.dispose_window)
+        self.window.show()
+        APP.processEvents()
+        self.chat = self.window.pages["chat"]
+
+    def dispose_window(self) -> None:
+        self.window.hide()
+        self.window.deleteLater()
+        APP.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_start_and_calculate_without_provider(self) -> None:
+        self.assertEqual(self.window.current_page, "chat")
+        self.assertTrue(self.chat.welcome.isVisible())
+        self.window.resize(760, 530)
+        APP.processEvents()
+        self.assertLessEqual(self.chat.composer.width(), self.chat.width())
+        self.assertTrue(self.chat.send_button.isVisible())
+        self.chat.input.setPlainText("What is 84 / 7?")
+        with patch.object(self.window.assistant.llm, "generate", side_effect=AssertionError("AI call")) as generate:
+            QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
+            for _ in range(60):
+                if not self.chat.busy:
+                    break
+                QTest.qWait(25)
+            generate.assert_not_called()
+        self.assertFalse(self.chat.busy)
+        rows = self.store.conversation_messages(self.chat.conversation_id)
+        self.assertEqual([row["role"] for row in rows], ["user", "assistant"])
+        self.assertIn("= 12", rows[-1]["content"])
+        self.assertIn("Calculated locally", self.chat._last_answer_bubble.meta_label.text())
+        self.assertFalse(self.chat.welcome.isVisible())
+        self.assertEqual(self.window.recent_chats.count(), 1)
+
+    def test_recent_chat_and_project_preserve_separate_drafts(self) -> None:
+        recent_id = self.chat.conversation_id
+        self.store.add_message("user", "Existing request", recent_id)
+        project_id = self.store.create_conversation("Planning")
+        self.store.update_conversation(project_id, project="Mathematics", project_context="Use high-school examples.")
+        self.window.refresh_chat_shell()
+        self.chat.input.setPlainText("Unsent in first chat")
+        self.chat._attachments = [Path("lesson.txt")]
+
+        for index in range(self.window.recent_chats.count()):
+            item = self.window.recent_chats.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == project_id:
+                rect = self.window.recent_chats.visualItemRect(item)
+                QTest.mouseClick(self.window.recent_chats.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+                break
+        self.assertEqual(self.chat.conversation_id, project_id)
+        self.assertEqual(self.chat.input.toPlainText(), "")
+        self.assertFalse(self.chat._attachments)
+        self.chat.input.setPlainText("Project draft")
+        self.window.open_conversation(recent_id)
+        self.assertEqual(self.chat.input.toPlainText(), "Unsent in first chat")
+        self.assertEqual(self.chat._attachments, [Path("lesson.txt")])
+
+        picker = ConversationPicker(self.window, projects_only=True)
+        picker.search.setText("Mathematics")
+        APP.processEvents()
+        self.assertEqual(picker.list.count(), 1)
+        self.assertEqual(self.store.get_conversation(project_id)["project_context"], "Use high-school examples.")
+        picker.deleteLater()
+
+    def test_inline_schedule_saves_only_on_button_click(self) -> None:
+        self.chat.input.setPlainText("Schedule my mathematics class tomorrow")
+        QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
+        APP.processEvents()
+        fields = self.chat._event_fields
+        self.assertIsNotNone(fields)
+        self.assertTrue(fields.isVisible())
+        tomorrow = (datetime.now() + timedelta(days=1)).date()
+        self.assertEqual(fields.date_edit.date().toPython(), tomorrow)
+        self.assertEqual(self.store.events_on(tomorrow.isoformat()), [])
+        fields.title.setText("Mathematics class")
+        save = next(
+            button for button in self.chat._schedule_card.findChildren(QPushButton)
+            if button.text() == "Save to calendar"
+        )
+        QTest.mouseClick(save, Qt.MouseButton.LeftButton)
+        events = self.store.events_on(tomorrow.isoformat())
+        self.assertEqual([event["title"] for event in events], ["Mathematics class"])
+        self.assertIsNone(self.chat._event_fields)
+        self.assertIn("Saved Mathematics class", self.chat.status_label.text())
+
+        self.chat.input.setPlainText("Schedule music practice tomorrow")
+        QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
+        self.window._escape()
+        self.assertIsNone(self.chat._event_fields)
+        self.assertEqual(len(self.store.events_on(tomorrow.isoformat())), 1)
+        self.assertEqual(self.chat.input.toPlainText(), "Schedule music practice tomorrow")

@@ -10,9 +10,10 @@ on the machine. Chat and tool calling can use Gemini, ChatGPT, Claude,
 OpenRouter, a local Ollama model or a compatible endpoint — one conversation,
 several providers, no need to leave the app.
 
-The interface is deliberately warm and paper-like: cream surfaces, terracotta
-accents, serif headings. It is not a dashboard, and it is not trying to look like
-one.
+Snugger opens to chat with recent conversations and projects in the sidebar.
+Use the composer to attach documents, start research, schedule an event, or
+switch between voice and typing. Auto Intelligence opens the provider,
+reasoning, and mascot controls.
 
 **Download:** use the latest Windows installer or portable build and follow
 [docs/INSTALL.md](docs/INSTALL.md). The installed app needs no Python and speaks
@@ -26,7 +27,12 @@ steps.
 
 - **Tasks and reminders** — natural dates such as “tomorrow at 5pm”, “in 40
   minutes”, “next Friday”. Reminders arrive as tray notifications and speech.
-- **Calendar** — a local month view with a day agenda. No account or sync.
+- **Calendar** — a local month view with a day agenda. Try “Schedule my
+  mathematics class tomorrow” in chat to review an editable draft. Select
+  **Save to calendar** to add it to the local calendar.
+- **Offline calculations** — type an expression such as “What is 84 / 7?”
+  directly in chat. The calculator supports exact arithmetic, parentheses,
+  and small integer powers.
 - **Mail** — read-only IMAP with a local cache. Opening a message in Snugger
   does not mark it read on the server. Sending is off by default and every
   message needs a visible confirmation.
@@ -91,7 +97,7 @@ on the laptop. The full data-flow map is in [docs/PRIVACY.md](docs/PRIVACY.md).
 - No Python needed for the installed or portable build
 - Python 3.11 or newer (tested on 3.14) only for a source run
 - A microphone and speakers for voice; the keyboard works without them
-- At least one model provider, or a local Ollama server
+- A model provider or a local Ollama server for general AI replies
 - Internet for cloud providers, weather, news and web search; everything else
   runs locally
 

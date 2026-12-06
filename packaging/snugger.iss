@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6.3 or newer (ISCC.exe on PATH or in LOCALAPPDATA).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.1.1-dev"
 #endif
 #define MyAppName "Snugger"
 #define MyAppPublisher "Snugger"

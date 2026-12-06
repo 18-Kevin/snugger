@@ -11,23 +11,25 @@ from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
+    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
-from . import __version__
 from .assistant import Assistant
 from .config import Config
 from .hotkey import GlobalHotkey
+from .llm import PROVIDER_LABELS
 from .localsearch import SearchEngine
 from .logging_setup import get_logger
 from .safety import SafetyGate
@@ -53,26 +55,14 @@ from .ui.theme import (
     apply_app_palette,
     current_theme,
     display_font,
-    kicker_font,
     normalise_theme,
     set_theme,
     stylesheet,
 )
-from .ui.widgets import ConfirmDialog, NavButton, PillButton, Toast
+from .ui.widgets import ConfirmDialog, PillButton, Toast
 from .voice import Speaker, VoiceService
 
 log = get_logger("snugger.window")
-
-PAGES = (
-    ("home", "Home", "home"),
-    ("chat", "Conversation", "chat"),
-    ("tasks", "Tasks", "tasks"),
-    ("mail", "Inbox", "mail"),
-    ("calendar", "Calendar", "calendar"),
-    ("files", "Files and media", "folder"),
-    ("activity", "Activity", "activity"),
-)
-
 
 class Bridge(QObject):
     voice_state = Signal(str)
@@ -102,7 +92,7 @@ class MainWindow(QMainWindow):
         self.registry = registry
         self.search = SearchEngine(store)
         self.home_anchor = Path.home()
-        self.current_page = "home"
+        self.current_page = "chat"
         self._quitting = False
         self._cleaned = False
         self._services_started = False
@@ -116,12 +106,13 @@ class MainWindow(QMainWindow):
         self.floating_action: QAction | None = None
         self._onboarding: Onboarding | None = None
         self._rebuilding = False
+        self.chat_drafts: dict[int, tuple[str, list[Path]]] = {}
 
         set_theme(str(config.get("theme", "paper")))
         apply_app_font()
         apply_app_palette()
         self.setWindowTitle("Snugger")
-        self.setMinimumSize(1080, 700)
+        self.setMinimumSize(760, 530)
         self.resize(1240, 800)
         self.setWindowIcon(icons.app_icon())
         app = QApplication.instance()
@@ -183,13 +174,21 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         root = QWidget()
         root.setObjectName("Root")
-        shell = QHBoxLayout(root)
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._build_topbar())
+
+        body = QWidget()
+        shell = QHBoxLayout(body)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
-
-        shell.addWidget(self._build_sidebar())
+        self.sidebar = self._build_sidebar()
+        shell.addWidget(self.sidebar)
+        layout.addWidget(body, 1)
 
         self.stack = QStackedWidget()
+        self.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         defer_files_scan = bool(getattr(self, "_rebuilding", False))
         self.pages = {
             "home": HomePage(self),
@@ -207,7 +206,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         self.toast = Toast(self)
-        self.show_page("home")
+        self.show_page("chat")
 
     def apply_theme(self, name: str) -> bool:
         """Switch the palette and redraw the window without a restart.
@@ -320,104 +319,171 @@ class MainWindow(QMainWindow):
             self.stop_speaking()
             return
         chat = self.pages.get("chat")
-        if chat is not None and chat.busy and self.current_page == "chat":
-            chat.stop_reply()
+        if chat is not None and self.current_page == "chat":
+            if not chat.cancel_schedule():
+                chat.stop_reply()
 
-    def _build_sidebar(self) -> QWidget:
+    def _build_topbar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("WorkspaceTop")
+        bar.setFixedHeight(56)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(18, 0, 20, 0)
+        row.setSpacing(10)
+        brand = PillButton("Snugger", parent=bar)
+        brand.setObjectName("WorkspaceBrand")
+        brand.setFont(display_font(19))
+        brand.setToolTip("Go to the conversation")
+        brand.clicked.connect(lambda: self.show_page("chat"))
+        row.addWidget(brand)
+        row.addStretch()
+        self.intelligence_button = PillButton("Auto Intelligence")
+        self.intelligence_button.setObjectName("IntelligenceButton")
+        self.intelligence_button.clicked.connect(
+            lambda: self.open_intelligence_menu(self.intelligence_button)
+        )
+        row.addWidget(self.intelligence_button)
+        preferences = PillButton("", "settings")
+        preferences.setAccessibleName("Settings")
+        preferences.setToolTip("Settings (Ctrl+,)")
+        preferences.clicked.connect(lambda: self.show_page("settings"))
+        row.addWidget(preferences)
+        return bar
+
+    def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(236)
+        sidebar.setFixedWidth(212)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(18, 22, 18, 16)
-        layout.setSpacing(4)
+        layout.setContentsMargins(14, 17, 14, 14)
+        layout.setSpacing(5)
 
-        brand = QHBoxLayout()
-        brand.setContentsMargins(2, 0, 0, 0)
-        brand.setSpacing(10)
-        mark = QLabel("s")
-        mark.setFixedSize(38, 38)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setStyleSheet(
-            f"background: {PALETTE['accent']}; color: {PALETTE['card']}; "
-            "font-family: Georgia; font-size: 25px; border-radius: 11px;"
-        )
-        brand.addWidget(mark)
-        wordmark = QVBoxLayout()
-        wordmark.setContentsMargins(0, 0, 0, 0)
-        wordmark.setSpacing(0)
-        title = QLabel("Snugger")
-        title.setFont(display_font(21))
-        tag = QLabel("DESKTOP ASSISTANT")
-        tag.setObjectName("Tiny")
-        tag.setFont(kicker_font())
-        wordmark.addWidget(title)
-        wordmark.addWidget(tag)
-        brand.addLayout(wordmark, 1)
-        layout.addLayout(brand)
-        layout.addSpacing(14)
-
-        search_button = PillButton("Search everything", "search", "ghost")
-        search_button.setToolTip("Search pages, tasks, mail, notes, files and actions (Ctrl+K)")
-        search_button.clicked.connect(self.open_search)
-        layout.addWidget(search_button)
-        conversations_button = PillButton("Conversations", "chat", "ghost")
-        conversations_button.setToolTip("Open, rename, branch or export a conversation")
-        conversations_button.clicked.connect(self.open_conversations)
-        layout.addWidget(conversations_button)
-        layout.addSpacing(8)
-
-        self.nav_group = QButtonGroup(self)
-        self.nav_group.setExclusive(True)
-        self.nav_buttons: dict[str, NavButton] = {}
-        for key, label, icon_name in PAGES:
-            button = NavButton(label, icon_name)
-            button.clicked.connect(lambda _checked=False, k=key: self.show_page(k))
-            self.nav_group.addButton(button)
-            self.nav_buttons[key] = button
+        new_chat = PillButton("New chat", "plus")
+        new_chat.setObjectName("NewChatButton")
+        new_chat.setToolTip("New chat (Ctrl+N)")
+        new_chat.clicked.connect(self.new_conversation)
+        layout.addWidget(new_chat)
+        for text, icon_name, action in (
+            ("Search", "search", self.open_search),
+            ("Projects", "folder", self.open_projects),
+        ):
+            button = PillButton(text, icon_name)
+            button.setObjectName("WorkspaceNav")
+            button.clicked.connect(action)
             layout.addWidget(button)
-        layout.addStretch(1)
 
-        settings_button = NavButton("Settings", "settings")
-        settings_button.clicked.connect(lambda: self.show_page("settings"))
-        self.nav_group.addButton(settings_button)
-        self.nav_buttons["settings"] = settings_button
-        layout.addWidget(settings_button)
-        layout.addSpacing(10)
+        layout.addSpacing(17)
+        heading = PillButton("Recent chats")
+        heading.setObjectName("RecentChatsHeading")
+        heading.setToolTip("Browse and manage all conversations")
+        heading.clicked.connect(self.open_conversations)
+        layout.addWidget(heading)
 
-        talk = PillButton("Talk now", "mic", "primary")
-        talk.setMinimumHeight(38)
-        talk.clicked.connect(self.listen_now)
-        layout.addWidget(talk)
-        layout.addSpacing(10)
+        self.recent_chats = QListWidget()
+        self.recent_chats.setObjectName("RecentChats")
+        self.recent_chats.setAccessibleName("Recent conversations")
+        self.recent_chats.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.recent_chats.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.recent_chats.itemClicked.connect(self._open_recent)
+        self.recent_chats.itemActivated.connect(self._open_recent)
+        self._recent_snapshot = ()
+        layout.addWidget(self.recent_chats, 1)
 
-        mic_card = QFrame()
-        mic_card.setObjectName("FlatCard")
-        mic_layout = QVBoxLayout(mic_card)
-        mic_layout.setContentsMargins(12, 10, 12, 10)
-        mic_layout.setSpacing(3)
-        mic_row = QHBoxLayout()
-        mic_row.setContentsMargins(0, 0, 0, 0)
-        mic_row.setSpacing(7)
-        self.mic_dot = QLabel()
-        self.mic_dot.setFixedSize(8, 8)
-        mic_row.addWidget(self.mic_dot)
-        self.mic_title = QLabel("Listening")
-        self.mic_title.setStyleSheet("font-weight: 600; font-size: 12px;")
-        mic_row.addWidget(self.mic_title)
-        mic_row.addStretch(1)
-        mic_layout.addLayout(mic_row)
-        self.mic_hint = QLabel("Say “Hey Snugger”")
-        self.mic_hint.setObjectName("Tiny")
-        self.mic_hint.setWordWrap(True)
-        mic_layout.addWidget(self.mic_hint)
-        layout.addWidget(mic_card)
-
-        version = QLabel(f"Snugger {__version__} · private")
-        version.setObjectName("Tiny")
-        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addSpacing(6)
-        layout.addWidget(version)
+        settings = PillButton("Settings", "settings")
+        settings.setObjectName("WorkspaceNav")
+        settings.clicked.connect(lambda: self.show_page("settings"))
+        layout.addWidget(settings)
         return sidebar
+
+    def _open_recent(self, item: QListWidgetItem) -> None:
+        chat = self.pages["chat"]
+        conversation_id = int(item.data(Qt.ItemDataRole.UserRole))
+        if chat.busy:
+            self._select_recent(chat.conversation_id)
+            return
+        if chat.conversation_id != conversation_id or chat.is_temporary:
+            self.open_conversation(conversation_id)
+        else:
+            self.show_page("chat")
+
+    def _select_recent(self, conversation_id: int) -> None:
+        selected = -1
+        for row in range(self.recent_chats.count()):
+            if self.recent_chats.item(row).data(Qt.ItemDataRole.UserRole) == conversation_id:
+                selected = row
+                break
+        self.recent_chats.setCurrentRow(selected)
+
+    def refresh_chat_shell(self) -> None:
+        rows = self.store.list_conversations(limit=24)
+        snapshot = tuple(
+            (int(row["id"]), str(row["title"]), bool(row["favourite"]))
+            for row in rows if row.get("message_count") or row.get("project")
+        )
+        if snapshot != self._recent_snapshot:
+            self._recent_snapshot = snapshot
+            self.recent_chats.clear()
+            for conversation_id, title, favourite in snapshot:
+                item = QListWidgetItem(title)
+                if favourite:
+                    item.setIcon(icons.icon("star", PALETTE["accent_dark"], 14))
+                item.setToolTip(title)
+                item.setData(Qt.ItemDataRole.UserRole, conversation_id)
+                self.recent_chats.addItem(item)
+        chat = self.pages.get("chat")
+        if chat is not None:
+            self._select_recent(chat.conversation_id if self.current_page == "chat" else 0)
+        provider = str(self.config.get("llm_provider", "auto"))
+        label = PROVIDER_LABELS.get(provider, "Auto")
+        self.intelligence_button.setText("Auto Intelligence" if provider == "auto" else label)
+        self.intelligence_button.setToolTip(self.assistant.llm.label())
+        if chat is not None:
+            chat.model_button.setText(label)
+            chat.model_button.setToolTip(self.intelligence_button.toolTip())
+
+    def open_intelligence_menu(self, anchor: QWidget) -> None:
+        chat = self.pages["chat"]
+        menu = QMenu(anchor)
+        chosen = str(self.config.get("llm_provider", "auto"))
+        menu.addSection("Model routing")
+        choices = [("auto", "Auto Intelligence")]
+        choices.extend(
+            (provider, f"{PROVIDER_LABELS[provider]} · {model}")
+            for provider, model in self.assistant.llm.configured_models()
+        )
+        for provider, label in choices:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(chosen == provider)
+            action.setEnabled(not chat.busy)
+            action.triggered.connect(lambda _checked, key=provider: self._set_intelligence("llm_provider", key))
+        reasoning = menu.addMenu("Reasoning effort")
+        reasoning.setEnabled(not chat.busy)
+        selected = self.config.get("reasoning_effort", "auto")
+        for effort in ("auto", "low", "medium", "high"):
+            action = reasoning.addAction(effort.title())
+            action.setCheckable(True)
+            action.setChecked(effort == selected)
+            action.triggered.connect(lambda _checked, key=effort: self._set_intelligence("reasoning_effort", key))
+        menu.addSeparator()
+        mascot = menu.addAction("Show mascot")
+        mascot.setCheckable(True)
+        mascot.setChecked(bool(self.config.get("show_mascot", True)))
+        mascot.triggered.connect(lambda checked: self._set_intelligence("show_mascot", checked))
+        menu.addAction("Provider settings", self.open_provider_settings)
+        menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def _set_intelligence(self, key: str, value: str | bool) -> None:
+        chat = self.pages["chat"]
+        if chat.busy and key != "show_mascot":
+            return
+        self.config.set(key, value)
+        if key == "llm_provider":
+            self.assistant.llm.reset()
+        chat.refresh_connection()
+        chat.refresh_mascot()
+        self.refresh_chat_shell()
 
     def _build_tray(self) -> None:
         self.tray: QSystemTrayIcon | None = None
@@ -586,8 +652,10 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if hasattr(self, "toast"):
+        if getattr(self, "toast", None) is not None:
             self.toast.reposition()
+        if hasattr(self, "sidebar"):
+            self.sidebar.setFixedWidth(180 if self.width() < 920 else 212)
 
     # ---------------------------------------------------------------- navigation
 
@@ -603,9 +671,7 @@ class MainWindow(QMainWindow):
             return
         self.current_page = name
         self.stack.setCurrentWidget(page)
-        button = self.nav_buttons.get(name)
-        if button is not None:
-            button.setChecked(True)
+        self.refresh_chat_shell()
         try:
             if name == "chat":
                 page.refresh_connection()
@@ -653,6 +719,10 @@ class MainWindow(QMainWindow):
     def open_conversations(self) -> None:
         self.show_page("chat")
         self.pages["chat"].open_conversations()
+
+    def open_projects(self) -> None:
+        self.show_page("chat")
+        self.pages["chat"].open_conversations(projects_only=True)
 
     def open_conversation(self, conversation_id: int) -> None:
         self.show_page("chat")
@@ -806,28 +876,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(320, self._start_voice_followup)
 
     def _update_mic_display(self) -> None:
-        enabled = bool(self.config.get("wake_enabled", True))
-        if self._speech_state == "speaking":
-            title, hint, color = "Speaking", "Tap the mic to interrupt.", PALETTE["accent"]
-        elif self._voice_state == "listening":
-            title, hint, color = "Listening now", "Go ahead — I'm recording.", PALETTE["sage"]
-            if self._partial_text:
-                hint = f"“{self._partial_text[-70:]}”"
-        elif self._voice_state == "error":
-            title, hint, color = (
-                "Microphone unavailable",
-                "Check the microphone in Settings.",
-                PALETTE["danger"],
-            )
-        elif self._voice_state == "off" or not enabled:
-            title, hint, color = "Microphone off", "Ctrl+Space to talk.", PALETTE["muted"]
-        else:
-            title, hint, color = "Listening", "Say “Hey Snugger”", PALETTE["sage"]
-        self.mic_title.setText(title)
-        self.mic_hint.setText(hint)
-        self.mic_dot.setStyleSheet(
-            f"background: {color}; border-radius: 4px;"
-        )
+        chat = getattr(self, "pages", {}).get("chat")
+        if chat is not None:
+            chat.refresh_mascot()
 
     def apply_voice_settings(self) -> None:
         """Apply changed sensitivity, noise, device and follow-up settings."""
@@ -989,8 +1040,15 @@ class MainWindow(QMainWindow):
             box["event"].set()
 
     def _confirm_dialog(self, title: str, detail: str) -> bool:
-        dialog = ConfirmDialog(title, detail, self)
-        return dialog.exec() == QDialog.DialogCode.Accepted
+        chat = self.pages.get("chat")
+        if chat is not None:
+            chat.set_confirmation_pending(True)
+        try:
+            dialog = ConfirmDialog(title, detail, self)
+            return dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            if chat is not None:
+                chat.set_confirmation_pending(False)
 
     # ---------------------------------------------------------------- refresh
 
@@ -1017,6 +1075,8 @@ class MainWindow(QMainWindow):
             targets.append(pages.get("activity"))
         if kind in {"all", "settings"}:
             targets.append(pages.get("settings"))
+        if kind == "all" and self.current_page == "chat":
+            self.refresh_chat_shell()
         for page in targets:
             if page is None:
                 continue

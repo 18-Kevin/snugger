@@ -130,6 +130,10 @@ def _draw(p: QPainter, name: str) -> None:
         p.drawPath(path)
         p.drawLine(QPointF(12, 17.5), QPointF(12, 21))
         p.drawLine(QPointF(8.5, 21), QPointF(15.5, 21))
+    elif name == "send-up":
+        p.drawLine(QPointF(12, 19), QPointF(12, 5))
+        p.drawLine(QPointF(12, 5), QPointF(6.5, 10.5))
+        p.drawLine(QPointF(12, 5), QPointF(17.5, 10.5))
     elif name == "send":
         path = QPainterPath()
         path.moveTo(3.5, 12)

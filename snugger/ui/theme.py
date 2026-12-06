@@ -464,6 +464,106 @@ _QSS = Template(
         border: none;
         color: $ink;
     }
+    QFrame#WorkspaceTop {
+        background: $paper;
+        border-bottom: 1px solid $line;
+    }
+    QPushButton#WorkspaceBrand {
+        font-family: "Georgia";
+        font-size: 22px;
+        color: $ink;
+        padding: 1px 7px;
+        background: transparent;
+        border: 1px solid transparent;
+    }
+    QPushButton#IntelligenceButton {
+        background: $card;
+        border: 1px solid $line;
+        border-radius: 8px;
+        min-height: 29px;
+        padding: 1px 10px;
+    }
+    QPushButton#NewChatButton, QPushButton#WorkspaceNav, QPushButton#RecentChatsHeading {
+        text-align: left;
+        padding: 3px 9px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+    }
+    QPushButton#NewChatButton {
+        background: $card;
+        border-color: $line;
+        font-weight: 600;
+    }
+    QPushButton#RecentChatsHeading {
+        color: $ink_soft;
+        font-weight: 600;
+        min-height: 23px;
+        padding-top: 1px;
+        padding-bottom: 1px;
+    }
+    QPushButton#WorkspaceNav:hover, QPushButton#NewChatButton:hover,
+    QPushButton#IntelligenceButton:hover, QPushButton#RecentChatsHeading:hover {
+        background: $nav_hover;
+    }
+    QPushButton#WorkspaceNav:focus, QPushButton#NewChatButton:focus,
+    QPushButton#IntelligenceButton:focus, QPushButton#WorkspaceBrand:focus,
+    QPushButton#RecentChatsHeading:focus, QPushButton#ChatSend:focus {
+        border: 1px solid $accent_dark;
+    }
+    QListWidget#RecentChats {
+        background: transparent;
+        border: 1px solid transparent;
+        font-size: 13px;
+    }
+    QListWidget#RecentChats:focus {
+        border-color: $accent;
+        border-radius: 7px;
+    }
+    QListWidget#RecentChats::item {
+        color: $ink_soft;
+        min-height: 28px;
+        padding: 2px 9px;
+        border-radius: 6px;
+    }
+    QListWidget#RecentChats::item:hover {
+        background: $nav_hover;
+    }
+    QListWidget#RecentChats::item:selected {
+        color: $ink;
+        background: $accent_soft;
+    }
+    QScrollArea#ConversationScroll {
+        background: $paper;
+        border: none;
+    }
+    QLabel#ConversationTitle {
+        color: $ink_soft;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    QLabel#ChatGreeting {
+        color: $ink;
+    }
+    QFrame#ChatComposer {
+        background: $card;
+        border: 1px solid $line_strong;
+        border-radius: 15px;
+    }
+    QTextEdit#ChatPrompt {
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 4px 6px;
+        font-size: 15px;
+    }
+    QTextEdit#ChatPrompt:focus {
+        border-color: $line;
+    }
+    QPushButton#ChatSend {
+        border-radius: 8px;
+        padding: 0;
+    }
+
     """
 )
 

@@ -35,30 +35,21 @@ from ..widgets import (
 )
 
 
-class EventDialog(QDialog):
+class EventFields(QWidget):
+    """Editable fields shared by the calendar and an inline chat draft."""
+
     def __init__(
-        self,
-        parent: QWidget | None = None,
-        initial_date: date | None = None,
-        event: dict | None = None,
+        self, initial_date: date | None = None, event: dict | None = None,
+        *, compact: bool = False,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Edit event" if event else "New event")
-        self.setModal(True)
-        self.setFixedWidth(520)
-        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
-        self.values: dict | None = None
-
+        super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 20)
-        layout.setSpacing(10)
-
-        heading = QLabel("Edit event" if event else "New event")
-        heading.setFont(display_font(21))
-        layout.addWidget(heading)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6 if compact else 10)
 
         layout.addWidget(self._label("What is it?"))
         self.title = QLineEdit()
+        self.title.setAccessibleName("Event title")
         self.title.setPlaceholderText("Dentist, focus block, call with Sam…")
         self.title.setText((event or {}).get("title", ""))
         layout.addWidget(self.title)
@@ -69,6 +60,7 @@ class EventDialog(QDialog):
         date_box.setSpacing(4)
         date_box.addWidget(self._label("Date"))
         self.date_edit = QDateEdit()
+        self.date_edit.setAccessibleName("Event date")
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("ddd, MMM d, yyyy")
         if event:
@@ -90,6 +82,7 @@ class EventDialog(QDialog):
         start_box.setSpacing(4)
         start_box.addWidget(self._label("Starts"))
         self.start_time = QTimeEdit()
+        self.start_time.setAccessibleName("Start time")
         self.start_time.setDisplayFormat("h:mm AP")
         self.start_time.setTime(QTime(start_time.hour, start_time.minute))
         start_box.addWidget(self.start_time)
@@ -99,41 +92,35 @@ class EventDialog(QDialog):
         end_box.setSpacing(4)
         end_box.addWidget(self._label("Ends"))
         self.end_time = QTimeEdit()
+        self.end_time.setAccessibleName("End time")
         self.end_time.setDisplayFormat("h:mm AP")
         self.end_time.setTime(QTime(end_time.hour, end_time.minute))
         end_box.addWidget(self.end_time)
         row.addLayout(end_box)
         layout.addLayout(row)
 
-        layout.addWidget(self._label("Location"))
-        self.location = QLineEdit()
-        self.location.setPlaceholderText("Optional")
-        self.location.setText((event or {}).get("location", ""))
-        layout.addWidget(self.location)
+        if not compact:
+            layout.addWidget(self._label("Location"))
+            self.location = QLineEdit()
+            self.location.setPlaceholderText("Optional")
+            self.location.setText((event or {}).get("location", ""))
+            layout.addWidget(self.location)
 
-        layout.addWidget(self._label("Notes"))
-        self.notes = QTextEdit()
-        self.notes.setFixedHeight(78)
-        self.notes.setPlaceholderText("Optional")
-        self.notes.setPlainText((event or {}).get("notes", ""))
-        layout.addWidget(self.notes)
+            layout.addWidget(self._label("Notes"))
+            self.notes = QTextEdit()
+            self.notes.setFixedHeight(78)
+            self.notes.setPlaceholderText("Optional")
+            self.notes.setPlainText((event or {}).get("notes", ""))
+            layout.addWidget(self.notes)
+
+        else:
+            self.location = None
+            self.notes = None
 
         self.error = QLabel("")
         self.error.setObjectName("Error")
         self.error.hide()
         layout.addWidget(self.error)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        cancel = PillButton("Cancel", variant="ghost")
-        save = PillButton("Save event", variant="primary")
-        cancel.clicked.connect(self.reject)
-        save.clicked.connect(self._save)
-        buttons.addWidget(cancel)
-        buttons.addWidget(save)
-        layout.addSpacing(2)
-        layout.addLayout(buttons)
-        self.title.setFocus()
 
     @staticmethod
     def _label(text: str) -> QLabel:
@@ -141,12 +128,13 @@ class EventDialog(QDialog):
         label.setObjectName("SectionLabel")
         return label
 
-    def _save(self) -> None:
+    def read(self) -> dict | None:
         title = self.title.text().strip()
         if not title:
             self.error.setText("An event needs a title.")
             self.error.show()
-            return
+            self.title.setFocus()
+            return None
         qdate = self.date_edit.date()
         start_q = self.start_time.time()
         end_q = self.end_time.time()
@@ -158,14 +146,55 @@ class EventDialog(QDialog):
         )
         if end <= start:
             end = start + timedelta(hours=1)
-        self.values = {
+        self.error.hide()
+        return {
             "title": title,
             "starts_at": start.replace(second=0, microsecond=0).isoformat(),
             "ends_at": end.replace(second=0, microsecond=0).isoformat(),
-            "location": self.location.text().strip(),
-            "notes": self.notes.toPlainText().strip(),
+            "location": self.location.text().strip() if self.location else "",
+            "notes": self.notes.toPlainText().strip() if self.notes else "",
         }
-        self.accept()
+
+
+class EventDialog(QDialog):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        initial_date: date | None = None,
+        event: dict | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Edit event" if event else "New event")
+        self.setModal(True)
+        self.setFixedWidth(520)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        self.values: dict | None = None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(10)
+
+        heading = QLabel("Edit event" if event else "New event")
+        heading.setFont(display_font(21))
+        layout.addWidget(heading)
+        self.fields = EventFields(initial_date, event)
+        layout.addWidget(self.fields)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = PillButton("Cancel", variant="ghost")
+        save = PillButton("Save event", variant="primary")
+        cancel.clicked.connect(self.reject)
+        save.clicked.connect(self._save)
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+        layout.addSpacing(2)
+        layout.addLayout(buttons)
+        self.fields.title.setFocus()
+
+    def _save(self) -> None:
+        self.values = self.fields.read()
+        if self.values is not None:
+            self.accept()
 
 
 class DayCell(QFrame):
