@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -389,10 +390,9 @@ class Phase4UiTests(unittest.TestCase):
         cls.app = APP
 
     def test_phase_four_controls_are_wired_up(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, closing(Store(Path(tmp) / "phase4.db")) as store:
             root = Path(tmp)
             config = Config(config_dir=root / "config")
-            store = Store(root / "phase4.db")
             parent = store.add_task(
                 "Tax return",
                 due_at=f"{today_key()}T23:59:00",
@@ -419,7 +419,11 @@ class Phase4UiTests(unittest.TestCase):
             )
             report = root / "report.txt"
             report.write_text("The report has a searchable needle.", encoding="utf-8")
-            index_document(store, report, allow_ocr=False)
+            (root / "subfolder").mkdir()
+            indexed = index_document(store, root / "subfolder" / ".." / report.name, allow_ocr=False)
+            reindexed = index_document(store, report.resolve(), allow_ocr=False)
+            self.assertEqual(indexed["id"], reindexed["id"])
+            self.assertEqual(len(store.list_documents()), 1)
 
             window = MainWindow(config, store, build_registry())
             window.show()

@@ -1427,16 +1427,20 @@ class Store:
     ) -> int:
         """Index one document atomically, replacing any earlier copy."""
         stamp = now_iso()
-        with self._lock:
+        original_path = str(path)
+        canonical_path = self._document_path(original_path)
+        with self._lock, self._conn:
             row = self._conn.execute(
-                "SELECT id FROM documents WHERE path = ?", (str(path),)
+                "SELECT id FROM documents WHERE path IN (?, ?) "
+                "ORDER BY (path = ?) DESC LIMIT 1",
+                (canonical_path, original_path, canonical_path),
             ).fetchone()
             if row:
                 document_id = int(row[0])
                 self._conn.execute(
-                    "UPDATE documents SET title = ?, suffix = ?, pages = ?, "
+                    "UPDATE documents SET path = ?, title = ?, suffix = ?, pages = ?, "
                     "size = ?, modified_at = ?, indexed_at = ? WHERE id = ?",
-                    (title, suffix, int(pages), int(size), modified_at, stamp, document_id),
+                    (canonical_path, title, suffix, int(pages), int(size), modified_at, stamp, document_id),
                 )
                 self._conn.execute(
                     "DELETE FROM document_chunks WHERE document_id = ?",
@@ -1446,7 +1450,7 @@ class Store:
                 cur = self._conn.execute(
                     "INSERT INTO documents (path, title, suffix, pages, size, "
                     "modified_at, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (str(path), title, suffix, int(pages), int(size), modified_at, stamp),
+                    (canonical_path, title, suffix, int(pages), int(size), modified_at, stamp),
                 )
                 document_id = int(cur.lastrowid or 0)
             self._conn.executemany(
@@ -1463,7 +1467,6 @@ class Store:
                     if str(chunk.get("content") or "").strip()
                 ],
             )
-            self._conn.commit()
             return document_id
 
     def list_documents(self, limit: int = 100) -> list[dict[str, Any]]:
@@ -1480,7 +1483,20 @@ class Store:
         )
 
     def get_document_by_path(self, path: str) -> dict[str, Any] | None:
-        return self._one("SELECT * FROM documents WHERE path = ?", (str(path),))
+        original_path = str(path)
+        canonical_path = self._document_path(original_path)
+        return self._one(
+            "SELECT * FROM documents WHERE path IN (?, ?) "
+            "ORDER BY (path = ?) DESC LIMIT 1",
+            (canonical_path, original_path, canonical_path),
+        )
+
+    @staticmethod
+    def _document_path(path: str) -> str:
+        try:
+            return str(Path(path).resolve())
+        except (OSError, RuntimeError):
+            return path
 
     def document_chunks(self, document_id: int) -> list[dict[str, Any]]:
         return self._all(
