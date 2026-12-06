@@ -11,6 +11,7 @@ from snugger.llm import LLMClient, LLMResult
 
 class RouterTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(patch.object(Config, "_save_secrets"))
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.config = Config(config_dir=self.root / "config")

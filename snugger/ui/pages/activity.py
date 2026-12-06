@@ -7,18 +7,23 @@ one history to reason about rather than a second store.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTime, QTimer
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from ...routines import next_run
 from .. import icons
 from ..theme import PALETTE
 from ..utils import clear_layout, scroll_page
@@ -32,6 +37,7 @@ _KIND_ICONS = {
     "privacy": "lock",
     "tool": "activity",
     "file": "file",
+    "routine": "calendar",
 }
 
 _KIND_LABELS = {
@@ -42,6 +48,7 @@ _KIND_LABELS = {
     "memory": "Memory",
     "privacy": "Privacy",
     "file": "Files",
+    "routine": "Routines",
 }
 
 _RISK_COLOURS = {
@@ -81,6 +88,7 @@ class ActivityPage(QWidget):
         layout.addWidget(self.header)
 
         layout.addWidget(self._build_now())
+        layout.addWidget(self._build_briefing())
         layout.addWidget(self._build_history())
         layout.addStretch(1)
 
@@ -142,6 +150,79 @@ class ActivityPage(QWidget):
         grid.addWidget(line, row, 0)
         value._dot = dot  # type: ignore[attr-defined]
         return value
+
+    def _build_briefing(self) -> Card:
+        card = Card()
+        title = QLabel("Daily briefing")
+        title.setObjectName("CardTitle")
+        card.body.addWidget(title)
+        note = QLabel("Get a local task and calendar summary while Snugger is running.")
+        note.setWordWrap(True)
+        note.setObjectName("Muted")
+        card.body.addWidget(note)
+
+        fields = QHBoxLayout()
+        self.briefing_enabled = QCheckBox("Enable schedule")
+        fields.addWidget(self.briefing_enabled)
+        self.briefing_repeat = QComboBox()
+        self.briefing_repeat.setAccessibleName("Briefing frequency")
+        self.briefing_repeat.addItem("Every day", "daily")
+        self.briefing_repeat.addItem("Weekdays", "weekdays")
+        fields.addWidget(self.briefing_repeat)
+        self.briefing_time = QTimeEdit(QTime(8, 0))
+        self.briefing_time.setAccessibleName("Briefing time")
+        fields.addWidget(self.briefing_time)
+        fields.addStretch(1)
+        card.body.addLayout(fields)
+        self.briefing_status = QLabel()
+        self.briefing_status.setObjectName("Muted")
+        card.body.addWidget(self.briefing_status)
+
+        actions = QHBoxLayout()
+        save = PillButton("Save schedule", variant="primary")
+        save.clicked.connect(self._save_briefing)
+        actions.addWidget(save)
+        preview = PillButton("Run now", variant="ghost")
+        preview.clicked.connect(lambda: self.window.scheduler.run_briefing())
+        actions.addWidget(preview)
+        self.briefing_remove = PillButton("Remove schedule", variant="quiet")
+        self.briefing_remove.clicked.connect(self._remove_briefing)
+        actions.addWidget(self.briefing_remove)
+        actions.addStretch(1)
+        card.body.addLayout(actions)
+        self._load_briefing_fields()
+        return card
+
+    def _load_briefing_fields(self) -> None:
+        schedule = self.window.store.briefing_schedule() or {}
+        self.briefing_enabled.setChecked(bool(schedule.get("next_at")))
+        selected = self.briefing_repeat.findData(schedule.get("repeat", "daily"))
+        self.briefing_repeat.setCurrentIndex(max(0, selected))
+        clock = QTime.fromString(schedule.get("clock", "08:00"), "HH:mm")
+        self.briefing_time.setTime(clock if clock.isValid() else QTime(8, 0))
+
+    def _save_briefing(self) -> None:
+        clock = self.briefing_time.time().toString("HH:mm")
+        repeat = self.briefing_repeat.currentData()
+        upcoming = next_run(clock, repeat) if self.briefing_enabled.isChecked() else None
+        self.window.store.save_briefing_schedule(
+            clock, repeat, upcoming.isoformat() if upcoming else None,
+        )
+        self._refresh_briefing_status()
+
+    def _remove_briefing(self) -> None:
+        self.window.store.delete_briefing_schedule()
+        self._load_briefing_fields()
+        self._refresh_briefing_status()
+
+    def _refresh_briefing_status(self) -> None:
+        schedule = self.window.store.briefing_schedule()
+        self.briefing_remove.setEnabled(bool(schedule))
+        if schedule and schedule["next_at"]:
+            when = datetime.fromisoformat(schedule["next_at"]).strftime("%a, %d %b at %H:%M")
+            self.briefing_status.setText(f"Next run {when}")
+        else:
+            self.briefing_status.setText("Schedule paused" if schedule else "No schedule saved")
 
     def _build_history(self) -> Card:
         card = Card()
@@ -270,6 +351,7 @@ class ActivityPage(QWidget):
     def refresh(self) -> None:
         self._rows = self.window.store.recent_activity(160)
         self._refresh_now()
+        self._refresh_briefing_status()
         self._render_history()
 
     # ---------------------------------------------------------------- history

@@ -3,7 +3,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from urllib3._collections import HTTPHeaderDict
 
 from snugger.config import Config
 from snugger.llm import fetch_models
@@ -17,7 +20,9 @@ from snugger.network import (
     effective_mode,
     endpoint_is_local,
     parse_endpoint,
+    public_web_route,
 )
+from snugger.tools.web import PublicPage, _get_page, research_topic
 
 
 class NetworkPolicyTests(unittest.TestCase):
@@ -132,6 +137,78 @@ class NetworkPolicyTests(unittest.TestCase):
                     config=self.config,
                 )
         self.assertFalse(request.called)
+
+    @patch("snugger.network.socket.getaddrinfo")
+    def test_route_requires_every_address_to_be_public(self, resolve) -> None:
+        resolve.return_value = [
+            (2, 1, 6, "", ("93.184.216.34", 443)),
+            (2, 1, 6, "", ("192.168.0.10", 443)),
+        ]
+        with self.assertRaises(NetworkPolicyError):
+            public_web_route("https://research.example/notes")
+        resolve.return_value = []
+        with self.assertRaises(NetworkPolicyError):
+            public_web_route("https://research.example/notes")
+
+    @patch("snugger.tools.web.HTTPSConnectionPool")
+    @patch("snugger.network.socket.getaddrinfo")
+    def test_fetch_uses_verified_address_with_original_tls_hostname(self, resolve, pool) -> None:
+        resolve.return_value = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        response = pool.return_value.urlopen.return_value
+        response.status = 200
+        response.headers = HTTPHeaderDict({"Content-Type": "text/html"})
+        response.read.return_value = b"<p>Verified page</p>"
+        page = _get_page("https://Research.Example/notes/?sort=new#footer")
+        self.assertEqual(page.url, "https://research.example/notes/?sort=new")
+        self.assertEqual(page.content, b"<p>Verified page</p>")
+        self.assertEqual(pool.call_args.args, ("93.184.216.34", 443))
+        self.assertEqual(pool.call_args.kwargs["server_hostname"], "research.example")
+        self.assertEqual(pool.call_args.kwargs["assert_hostname"], "research.example")
+        self.assertEqual(pool.call_args.kwargs["cert_reqs"], "CERT_REQUIRED")
+        request = pool.return_value.urlopen.call_args
+        self.assertEqual(request.args, ("GET", "/notes/?sort=new"))
+        self.assertEqual(request.kwargs["headers"]["Host"], "research.example")
+        self.assertFalse(request.kwargs["redirect"])
+        resolve.assert_called_once()
+
+    @patch("snugger.tools.web.HTTPSConnectionPool")
+    @patch("snugger.network.socket.getaddrinfo")
+    def test_blocked_redirect_stops_before_opening_a_second_connection(self, resolve, pool) -> None:
+        resolve.side_effect = [
+            [(2, 1, 6, "", ("93.184.216.34", 443))],
+            [(2, 1, 6, "", ("192.168.0.10", 443))],
+        ]
+        public_pool = pool.return_value
+        response = MagicMock(status=302)
+        response.headers = HTTPHeaderDict({"Location": "https://other.example/notes"})
+        public_pool.urlopen.return_value = response
+        with self.assertRaises(NetworkPolicyError):
+            _get_page("https://research.example/")
+        pool.assert_called_once()
+        response.close.assert_called_once()
+        public_pool.close.assert_called_once()
+
+    @patch("snugger.tools.web._get_page")
+    @patch("ddgs.DDGS")
+    def test_research_keeps_citations_and_labels_unread_results(self, search, get_page) -> None:
+        search.return_value.text.return_value = [
+            {"title": "Source A", "href": "https://one.example/article"},
+            {"title": "Duplicate host", "href": "https://one.example/other"},
+            {"title": "Source B", "href": "https://two.example/study", "body": "Search summary"},
+        ]
+        get_page.side_effect = [
+            PublicPage("https://one.example/article", "text/html", b"<p>Primary material</p>"),
+            OSError("unavailable"),
+        ]
+        context = SimpleNamespace(config=self.config)
+        result = research_topic({"query": "sample research"}, context)
+        self.assertIn("[1] Source A\nhttps://one.example/article\npage excerpt: Primary material", result)
+        self.assertIn("[2] Source B\nhttps://two.example/study\nsearch snippet only: Search summary", result)
+        self.assertEqual(get_page.call_count, 2)
+        self.config.set("network_mode", "offline")
+        search.reset_mock()
+        self.assertIn("Offline mode", research_topic({"query": "sample research"}, context))
+        search.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -6,12 +6,13 @@ directly, so the shortcut and the Run entry keep working without Python.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 from .knownfolders import desktop
 from .logging_setup import get_logger
-from .paths import ICON_PATH, IS_FROZEN, PROFILE, PROJECT_ROOT
+from .paths import ICON_PATH, IS_FROZEN, PORTABLE_ROOT_ENV, PROFILE, PROJECT_ROOT
 
 log = get_logger("snugger.startup")
 
@@ -35,6 +36,7 @@ def launch_command(
     frozen: bool = IS_FROZEN,
     executable: Path | None = None,
     project_root: Path = PROJECT_ROOT,
+    portable: bool | None = None,
 ) -> tuple[str, str, str]:
     """Return ``(target, arguments, working directory)`` for a launch.
 
@@ -42,15 +44,20 @@ def launch_command(
     command on a machine that never runs it.
     """
     profile = profile or "main"
-    profile_args = "" if profile == "main" else f"--profile {profile}"
+    if portable is None:
+        portable = bool(os.environ.get(PORTABLE_ROOT_ENV))
+    arguments: list[str] = []
+    if not frozen:
+        arguments.append(f'"{project_root / "app.py"}"')
+    if portable:
+        arguments.append("--portable")
+    if profile != "main":
+        arguments.append(f"--profile {profile}")
     if frozen:
         target = Path(executable) if executable else Path(sys.executable)
-        return str(target), profile_args, str(target.parent)
+        return str(target), " ".join(arguments), str(target.parent)
     target = Path(executable) if executable else _pythonw()
-    arguments = f'"{project_root / "app.py"}"'
-    if profile_args:
-        arguments = f"{arguments} {profile_args}"
-    return str(target), arguments, str(project_root)
+    return str(target), " ".join(arguments), str(project_root)
 
 
 def app_command() -> str:

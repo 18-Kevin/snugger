@@ -441,6 +441,7 @@ class ChatPage(QWidget):
     def _scroll_bottom(self) -> None:
         QTimer.singleShot(
             30,
+            self,
             lambda: self.scroll.verticalScrollBar().setValue(
                 self.scroll.verticalScrollBar().maximum()
             ),

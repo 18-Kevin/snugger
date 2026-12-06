@@ -825,12 +825,13 @@ class OpenAIAdapter:
                 payload["stream_options"] = {"include_usage": True}
             response = requests.post(
                 f"{self.base_url}/chat/completions",
+                **_provider_request_options(self.base_url),
                 headers=headers,
                 json=payload,
                 timeout=120,
                 stream=True,
             )
-            if response.status_code >= 400:
+            if response.status_code >= 300:
                 raise _http_error(self.provider, response)
             text_parts: list[str] = []
             partial_calls: dict[int, dict[str, str]] = {}
@@ -924,11 +925,12 @@ class OpenAIAdapter:
 
         response = requests.post(
             f"{self.base_url}/chat/completions",
+            **_provider_request_options(self.base_url),
             headers=headers,
             json=payload,
             timeout=50,
         )
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise _http_error(self.provider, response)
         data = response.json()
         try:
@@ -1130,13 +1132,14 @@ class OpenAIResponsesAdapter:
         if on_chunk is None:
             response = requests.post(
                 f"{self.base_url}/responses",
+                **_provider_request_options(self.base_url),
                 headers=self._headers(),
                 json=self._payload(
                     model, history, system, declarations, options, False
                 ),
                 timeout=60,
             )
-            if response.status_code >= 400:
+            if response.status_code >= 300:
                 raise _http_error("openai", response)
             data = response.json()
             status, truncated = _responses_status(data)
@@ -1156,12 +1159,13 @@ class OpenAIResponsesAdapter:
         )
         response = requests.post(
             f"{self.base_url}/responses",
+            **_provider_request_options(self.base_url),
             headers=self._headers(),
             json=payload,
             timeout=120,
             stream=True,
         )
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise _http_error("openai", response)
         text_parts: list[str] = []
         calls: dict[int, dict[str, str]] = {}
@@ -1446,12 +1450,13 @@ class AnthropicAdapter:
             payload["stream"] = True
             response = requests.post(
                 f"{self.base_url}/messages",
+                **_provider_request_options(self.base_url),
                 headers=headers,
                 json=payload,
                 timeout=120,
                 stream=True,
             )
-            if response.status_code >= 400:
+            if response.status_code >= 300:
                 raise _http_error("anthropic", response)
             blocks: dict[int, dict[str, Any]] = {}
             usage = Usage()
@@ -1574,11 +1579,12 @@ class AnthropicAdapter:
 
         response = requests.post(
             f"{self.base_url}/messages",
+            **_provider_request_options(self.base_url),
             headers=headers,
             json=payload,
             timeout=50,
         )
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise _http_error("anthropic", response)
         data = response.json()
         blocks = [dict(block) for block in (data.get("content") or [])]
@@ -1600,9 +1606,23 @@ class AnthropicAdapter:
         )
 
 
+def _provider_request_options(base_url: str) -> dict[str, Any]:
+    options: dict[str, Any] = {"allow_redirects": False}
+    if endpoint_is_local(base_url):
+        options["proxies"] = {"http": "", "https": "", "all": ""}
+    return options
+
+
 def _http_error(provider: str, response: requests.Response) -> ProviderError:
     label = PROVIDER_LABELS.get(provider, provider)
     status = int(response.status_code)
+    if 300 <= status < 400:
+        response.close()
+        return ProviderError(
+            f"{label} redirected the request. Enter the final endpoint in Settings → Intelligence.",
+            kind="redirect",
+            status_code=status,
+        )
     detail = ""
     try:
         data = response.json()
@@ -1713,8 +1733,11 @@ def fetch_models(
         }
     else:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-    response = requests.get(f"{base}/models", headers=headers, timeout=timeout)
-    if response.status_code >= 400:
+    response = requests.get(
+        f"{base}/models", headers=headers, timeout=timeout,
+        **_provider_request_options(base),
+    )
+    if response.status_code >= 300:
         raise _http_error(provider, response)
     try:
         payload = response.json()

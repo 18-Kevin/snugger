@@ -15,7 +15,7 @@ from .paths import DATABASE_FILE
 
 log = get_logger("snugger.store")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -109,6 +109,14 @@ CREATE TABLE IF NOT EXISTS activity (
     detail TEXT NOT NULL DEFAULT '',
     risk TEXT NOT NULL DEFAULT 'safe',
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_briefing (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    clock TEXT NOT NULL,
+    repeat TEXT NOT NULL,
+    next_at TEXT,
+    last_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -1440,6 +1448,41 @@ class Store:
         return [row for _score, row in scored[: max(1, int(limit))]]
 
     # --------------------------------------------------------------- activity
+
+    def briefing_schedule(self) -> dict[str, Any] | None:
+        return self._one("SELECT clock, repeat, next_at, last_at FROM daily_briefing WHERE id = 1")
+
+    def save_briefing_schedule(self, clock: str, repeat: str, next_at: str | None) -> None:
+        self._write(
+            "INSERT INTO daily_briefing (id, clock, repeat, next_at) VALUES (1, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET clock=excluded.clock, repeat=excluded.repeat, "
+            "next_at=excluded.next_at",
+            (clock, repeat, next_at),
+        )
+
+    def delete_briefing_schedule(self) -> None:
+        self._write("DELETE FROM daily_briefing WHERE id = 1")
+
+    def claim_briefing(
+        self, expected_at: str, next_at: str | None, run_at: str, repeat: str,
+    ) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE daily_briefing SET next_at = ?, last_at = ? "
+                "WHERE id = 1 AND next_at = ? AND repeat = ?",
+                (next_at, run_at, expected_at, repeat),
+            )
+            return cursor.rowcount == 1
+
+    def briefing_counts(self, day: str) -> tuple[int, int]:
+        result = self._one(
+            "SELECT (SELECT COUNT(*) FROM tasks WHERE done = 0 AND due_at IS NOT NULL "
+            "AND due_at < date(?, '+1 day')) AS tasks, "
+            "(SELECT COUNT(*) FROM events WHERE starts_at >= ? "
+            "AND starts_at < date(?, '+1 day')) AS events",
+            (day, day, day),
+        )
+        return int(result["tasks"]), int(result["events"])
 
     def log_activity(self, kind: str, detail: str, risk: str = "safe") -> None:
         self._write(

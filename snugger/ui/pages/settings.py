@@ -640,8 +640,8 @@ class SettingsPage(QWidget):
         self.voice_status.setObjectName("Tiny")
         if not using_piper:
             self.voice_status.setText(
-                "Using the Windows voice selected above. Tone and pace apply "
-                "to its rate."
+                "Pace changes speaking speed. Tone also changes pitch on "
+                "Windows voices that support it."
             )
         actions.addWidget(preview)
         actions.addWidget(floating)

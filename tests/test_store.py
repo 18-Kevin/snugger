@@ -98,7 +98,7 @@ class StoreTests(unittest.TestCase):
             )
             conversation = migrated.active_conversation()
             self.assertEqual(conversation["title"], "Earlier conversation")
-            self.assertTrue(path.with_name(path.name + ".pre-v3.bak").exists())
+            self.assertTrue(path.with_name(f"{path.name}.pre-v{SCHEMA_VERSION}.bak").exists())
         finally:
             migrated.close()
 

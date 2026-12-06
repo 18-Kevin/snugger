@@ -8,7 +8,10 @@ that reliably, including when the window is hidden or minimised.
 from __future__ import annotations
 
 import getpass
+import hashlib
+import os
 import re
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -21,10 +24,14 @@ MESSAGE = b"show\n"
 ACK = b"ok\n"
 
 
-def instance_key(profile: str) -> str:
+def instance_key(profile: str, data_dir: Path | None = None) -> str:
     """A per-user, per-profile pipe name. Windows allows most printable names."""
     user = re.sub(r"[^A-Za-z0-9_.-]+", "-", getpass.getuser() or "user")
-    return f"snugger-{profile}-{user}"
+    scope = ""
+    if data_dir is not None:
+        location = os.path.normcase(str(data_dir.resolve()))
+        scope = "-" + hashlib.sha256(location.encode("utf-8")).hexdigest()[:16]
+    return f"snugger-{profile}-{user}{scope}"
 
 
 class SingleInstance(QObject):
@@ -65,10 +72,11 @@ class SingleInstance(QObject):
         socket.waitForBytesWritten(timeout_ms)
         # Wait for the running copy to confirm it read the request. Without
         # this, a fast process exit can close the pipe before the message lands.
-        socket.waitForReadyRead(timeout_ms)
-        socket.readAll()
+        if not socket.bytesAvailable():
+            socket.waitForReadyRead(timeout_ms)
+        response = bytes(socket.readAll())
         socket.disconnectFromServer()
-        return True
+        return response == ACK
 
     def close(self) -> None:
         for socket in list(self._clients):

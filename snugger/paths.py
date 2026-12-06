@@ -20,6 +20,7 @@ IS_FROZEN = bool(getattr(sys, "frozen", False))
 # PyInstaller onedir puts bundled read-only resources next to the executable;
 # _MEIPASS points at that folder. Source runs read them from the project root.
 RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT))
+PORTABLE_ROOT_ENV = "SNUGGER_PORTABLE_ROOT"
 
 
 def clean_profile_name(raw: str | None) -> str:
@@ -56,12 +57,15 @@ def app_home(
     raw = str(values.get("SNUGGER_HOME", "")).strip()
     if raw:
         return Path(raw).expanduser().resolve()
-    if frozen:
-        root = local_appdata(values) / "Snugger"
-        return root if profile == "main" else root / "profiles" / profile
-    if profile == "main":
-        return PROJECT_ROOT
-    return PROJECT_ROOT / "profiles" / profile
+    root = _profile_root(frozen, values)
+    return root if profile == "main" else root / "profiles" / profile
+
+
+def _profile_root(frozen: bool, values: dict[str, str]) -> Path:
+    portable = str(values.get(PORTABLE_ROOT_ENV, "")).strip()
+    if portable:
+        return Path(portable).expanduser().resolve()
+    return local_appdata(values) / "Snugger" if frozen else PROJECT_ROOT
 
 
 def profiles_dir(
@@ -75,11 +79,7 @@ def profiles_dir(
     project-relative profiles folder stays visible for source runs.
     """
     values = os.environ if env is None else env
-    if str(values.get("SNUGGER_HOME", "")).strip():
-        return PROJECT_ROOT / "profiles"
-    if frozen:
-        return local_appdata(values) / "Snugger" / "profiles"
-    return PROJECT_ROOT / "profiles"
+    return _profile_root(frozen, values) / "profiles"
 
 
 PROFILE = clean_profile_name(os.environ.get("SNUGGER_PROFILE", "main"))

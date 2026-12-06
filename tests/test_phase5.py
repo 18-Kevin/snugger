@@ -232,6 +232,16 @@ class VoiceSettingsTests(unittest.TestCase):
         self.assertGreater(faster, 0)
         self.assertLessEqual(faster, 10)
 
+    def test_windows_pitch_uses_markup_only_for_the_selected_preset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Config(config_dir=Path(tmp) / "config")
+            config.set("voice_style", "bright", save=False)
+            payload, flags = tts._sapi_payload("<hello> & welcome", config)
+            self.assertEqual(payload, '<pitch middle="2">&lt;hello&gt; &amp; welcome</pitch>')
+            self.assertEqual(flags, 9)
+            config.set("voice_style", "natural", save=False)
+            self.assertEqual(tts._sapi_payload("<hello>", config), ("<hello>", 17))
+
 
 class Phase5UiTests(unittest.TestCase):
     @classmethod

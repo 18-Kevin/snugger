@@ -218,6 +218,15 @@ class GeminiStreamingTests(unittest.TestCase):
 
 
 class ChatCompletionsStreamingTests(unittest.TestCase):
+    def test_local_provider_redirects_are_refused_without_using_proxy_settings(self) -> None:
+        adapter = OpenAIAdapter("custom", "http://localhost:1234/v1", "")
+        response = FakeResponse(status_code=307)
+        with patch("snugger.llm.requests.post", return_value=response) as post:
+            with self.assertRaisesRegex(ProviderError, "redirected"):
+                adapter.generate("local", [{"role": "user", "text": "hello"}], "", [], _options())
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        self.assertEqual(post.call_args.kwargs["proxies"]["all"], "")
+
     def test_text_tool_calls_usage_and_model_are_assembled(self) -> None:
         response = FakeResponse(
             lines=_sse(
@@ -803,6 +812,7 @@ class ErrorAndCostTests(unittest.TestCase):
 
 class GenerationOptionTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(patch.object(Config, "_save_secrets"))
         self._tmp = tempfile.TemporaryDirectory()
         self.config = Config(config_dir=Path(self._tmp.name))
         self.config.set_secret("openai_api_key", "test")

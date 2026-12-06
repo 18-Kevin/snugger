@@ -87,7 +87,7 @@ class SearchTests(unittest.TestCase):
         from snugger.media import MediaItem
 
         item = MediaItem(
-            path=Path(r"C:\Users\someone\Pictures\beach day.jpg"),
+            path=Path(self._tmp.name) / "beach day.jpg",
             kind="photo",
             size=2048,
             modified=1_800_000_000,

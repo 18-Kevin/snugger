@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from app import _apply_portable, _extract_diagnostics
 from snugger.diagnostics import (
@@ -15,7 +16,7 @@ from snugger.diagnostics import (
     packages_text,
     redact,
 )
-from snugger.paths import PROJECT_ROOT, app_home, profiles_dir
+from snugger.paths import PORTABLE_ROOT_ENV, PROJECT_ROOT, app_home, profiles_dir
 from snugger.startup import launch_command
 from snugger.store import Store
 
@@ -101,19 +102,21 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(rest, ["app.py"])
         self.assertIsNone(output)
 
-    def test_portable_sets_a_home_only_once(self) -> None:
-        previous = os.environ.pop("SNUGGER_HOME", None)
-        try:
+    def test_portable_uses_separate_profile_data_and_preserves_override(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
             rest = _apply_portable(["--portable", "--show"])
             self.assertEqual(rest, ["--show"])
-            self.assertEqual(os.environ.get("SNUGGER_HOME"), str(PROJECT_ROOT))
+            self.assertEqual(os.environ.get(PORTABLE_ROOT_ENV), str(PROJECT_ROOT))
+            self.assertEqual(app_home("main", frozen=True), PROJECT_ROOT)
+            self.assertEqual(app_home("studio", frozen=True), PROJECT_ROOT / "profiles/studio")
+            self.assertEqual(profiles_dir(frozen=True), PROJECT_ROOT / "profiles")
+            self.assertEqual(
+                launch_command("studio", frozen=True)[1],
+                "--portable --profile studio",
+            )
             os.environ["SNUGGER_HOME"] = r"C:\chosen"
             _apply_portable(["--portable"])
             self.assertEqual(os.environ["SNUGGER_HOME"], r"C:\chosen")
-        finally:
-            os.environ.pop("SNUGGER_HOME", None)
-            if previous is not None:
-                os.environ["SNUGGER_HOME"] = previous
 
 
 class RedactionTests(unittest.TestCase):

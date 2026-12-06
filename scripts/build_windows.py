@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
 import shutil
@@ -97,14 +98,16 @@ def find_iscc() -> Path | None:
     found = shutil.which("iscc") or shutil.which("ISCC")
     if found:
         return Path(found)
-    candidates = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+    locations = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs",
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
     ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
+    for location in locations:
+        for directory in ("Inno Setup 7", "Inno Setup 6"):
+            candidate = location / directory / "ISCC.exe"
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -138,6 +141,27 @@ def stage_extras(app_dir: Path) -> None:
     target_licenses.mkdir(parents=True, exist_ok=True)
     for source in sorted(LICENSES.glob("*.txt")):
         shutil.copy2(source, target_licenses / source.name)
+    python_license = Path(sys.base_prefix) / "LICENSE.txt"
+    if python_license.is_file():
+        shutil.copy2(python_license, target_licenses / "PYTHON-2.0.txt")
+    for line in (ROOT / "requirements-lock.txt").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or "==" not in line:
+            continue
+        name = line.partition("==")[0].strip()
+        distribution = importlib.metadata.distribution(name)
+        for entry in distribution.files or ():
+            parts = entry.parts
+            if len(parts) < 2 or not parts[0].endswith(".dist-info"):
+                continue
+            if parts[1] != "licenses" and not parts[1].upper().startswith(
+                ("LICENSE", "COPYING", "NOTICE")
+            ):
+                continue
+            source = distribution.locate_file(entry)
+            if source.is_file():
+                destination = target_licenses / "python-packages" / name / Path(*parts[1:])
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
 
 
 def check_piper_absent() -> None:
@@ -195,7 +219,7 @@ def build_installer(raw: str) -> Path:
     compiler = find_iscc()
     if compiler is None:
         raise SystemExit(
-            "Inno Setup 6 was not found. Install it, or run without --installer."
+            "Inno Setup 6.3 or newer was not found. Install it, or run without --installer."
         )
     command = [
         str(compiler),
@@ -223,6 +247,19 @@ def verify_no_piper(app_dir: Path) -> None:
         raise SystemExit(f"Piper files leaked into the public build: {sample}")
 
 
+def verify_clean_distribution(app_dir: Path) -> None:
+    expected = {
+        "_internal", "snugger.exe", "docs", "licenses",
+        "license", "copyright", "notice", "security.md", "readme.md",
+    }
+    unexpected = sorted(path.name for path in app_dir.iterdir() if path.name.lower() not in expected)
+    if unexpected:
+        raise SystemExit("Unexpected items in the frozen app directory: " + ", ".join(unexpected))
+    if any(path.is_symlink() or not path.resolve().is_relative_to(app_dir) for path in app_dir.rglob("*")):
+        raise SystemExit("The frozen app directory contains a link or external file.")
+    verify_no_piper(app_dir)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -244,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         run_pyinstaller()
     elif not (APP_DIR / "Snugger.exe").is_file():
         raise SystemExit("dist\\Snugger\\Snugger.exe is missing; run a full build.")
-    verify_no_piper(APP_DIR)
+    verify_clean_distribution(APP_DIR)
 
     artifacts: list[Path] = [APP_DIR / "Snugger.exe"]
     if not options.no_zip:

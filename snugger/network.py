@@ -12,7 +12,7 @@ import ipaddress
 import socket
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse, urlsplit, urlunparse
 
 MODES = ("cloud", "private", "offline")
 CLOUD_PROVIDERS = {"gemini", "openai", "anthropic", "openrouter"}
@@ -50,6 +50,14 @@ class Endpoint:
     host: str
     loopback: bool
     private_network: bool
+
+
+@dataclass(frozen=True)
+class PublicWebRoute:
+    url: str
+    host: str
+    port: int
+    addresses: tuple[str, ...]
 
 
 def effective_mode(config: Any) -> str:
@@ -94,24 +102,40 @@ def _host_is_private_network(host: str) -> bool:
             address = ipaddress.ip_address(socket.inet_ntoa(socket.inet_aton(name)))
         except OSError:
             return False
-    # Reject anything that is not globally routable. This also covers
-    # carrier-grade NAT (100.64.0.0/10), documentation ranges and IPv4-mapped
-    # IPv6 loopback addresses that `is_private` alone can leave out. Multicast
-    # is not a valid TCP target either.
-    return bool(not address.is_global or address.is_multicast)
+    return not _is_public_address(address)
+
+
+_TRANSLATION_PREFIXES = tuple(
+    ipaddress.IPv6Network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48")
+)
+
+
+def _is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return _is_public_address(address.ipv4_mapped)
+        if address.is_site_local or address.sixtofour or address.teredo:
+            return False
+        if any(address in prefix for prefix in _TRANSLATION_PREFIXES):
+            return False
+    return address.is_global and not address.is_multicast and not address.is_reserved
 
 
 def parse_endpoint(raw: str) -> Endpoint:
     value = (raw or "").strip()
     if not value:
         raise NetworkPolicyError("This provider needs a base URL.")
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").strip().lower()
+        port = parsed.port
+    except ValueError as exc:
+        raise NetworkPolicyError("That URL has an invalid host or port.") from exc
     if parsed.scheme.lower() not in {"http", "https"}:
         raise NetworkPolicyError("Only http and https endpoints are supported.")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise NetworkPolicyError("Do not put usernames or passwords in a base URL.")
-    host = (parsed.hostname or "").strip().lower()
-    if not host:
+    if not host or port == 0:
         raise NetworkPolicyError("That base URL has no host name.")
     if parsed.fragment:
         value = urlunparse(parsed._replace(fragment=""))
@@ -191,39 +215,62 @@ def check_public_web_url(raw: str) -> str:
     and private-network addresses would let a page reach devices on the same
     network, so they are refused before a socket is opened.
     """
-    endpoint = parse_endpoint(raw)
-    if endpoint.loopback or endpoint.private_network:
+    value = (raw or "").strip()
+    if "\\" in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise NetworkPolicyError("That link contains invalid characters.")
+    endpoint = parse_endpoint(value)
+    host = endpoint.host.removesuffix(".")
+    if not host or "%" in host or not host.isascii():
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise NetworkPolicyError("That link has an invalid host name.") from exc
+    if not host or "%" in host:
+        raise NetworkPolicyError("That link has an invalid host name.")
+    if _host_is_private_network(host):
         raise NetworkPolicyError(
             "That link points to this PC or a local network device, so Snugger "
             "will not read it. Only public web pages can be opened."
         )
-    return endpoint.url
+    parsed = urlsplit(value)
+    netloc = f"[{host}]" if ":" in host else host
+    if parsed.port is not None:
+        netloc = f"{netloc}:{parsed.port}"
+    return parsed._replace(netloc=netloc, fragment="").geturl()
 
 
 def check_public_web_resolution(raw: str) -> str:
-    """Also check the addresses a public hostname actually resolves to.
+    """Return the canonical URL after verifying all returned addresses."""
+    return public_web_route(raw).url
 
-    The literal check alone would let a normal-looking name that resolves to
-    ``127.0.0.1`` reach a local service. Resolve once here, before the request;
-    a DNS server that changes its answer between this check and the connection
-    remains outside the threat model.
-    """
+
+def public_web_route(raw: str) -> PublicWebRoute:
+    """Resolve and validate a route whose numeric addresses can be connected directly."""
     url = check_public_web_url(raw)
-    host = parse_endpoint(url).host
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
-        results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
-        raise NetworkPolicyError(
-            f"That website's address could not be found: {exc}"
-        ) from exc
+        raise NetworkPolicyError("That website's address could not be found.") from exc
+    addresses: list[str] = []
     for result in results:
-        address = str(result[4][0])
-        if _host_is_private_network(address):
+        try:
+            address = ipaddress.ip_address(result[4][0])
+        except ValueError as exc:
+            raise NetworkPolicyError("That website has an invalid DNS address.") from exc
+        if "%" in str(address) or not _is_public_address(address):
             raise NetworkPolicyError(
                 "That link resolves to this PC or a local network device, so "
                 "Snugger will not read it. Only public web pages can be opened."
             )
-    return url
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        addresses.append(str(address))
+    if not addresses:
+        raise NetworkPolicyError("That website's address could not be found.")
+    return PublicWebRoute(url, host, port, tuple(dict.fromkeys(addresses)))
 
 
 def endpoint_is_local(raw: str) -> bool:

@@ -8,6 +8,7 @@ from typing import Callable
 
 from .config import Config
 from .logging_setup import get_logger
+from .routines import next_after
 from .store import Store
 from .timeparse import human_when
 
@@ -79,6 +80,7 @@ class Scheduler(threading.Thread):
         self.refresh("calendar")
 
     def _tick(self) -> None:
+        self._tick_briefing()
         for task in self.store.due_reminders():
             title = str(task["title"])
             self.notify("Reminder", title)
@@ -93,3 +95,32 @@ class Scheduler(threading.Thread):
             self.speak(f"Coming up: {title} at {when.split('·')[-1].strip()}")
             self.store.mark_event_notified(int(event["id"]))
             self.refresh("calendar")
+
+    def _tick_briefing(self, now: datetime | None = None) -> None:
+        now = (now or datetime.now()).replace(microsecond=0)
+        stamp = now.isoformat()
+        schedule = self.store.briefing_schedule()
+        if not schedule or not schedule["next_at"] or schedule["next_at"] > stamp:
+            return
+        following = next_after(schedule["next_at"], schedule["repeat"], now)
+        claimed = self.store.claim_briefing(
+            schedule["next_at"], following.isoformat() if following else None,
+            stamp, schedule["repeat"],
+        )
+        if claimed:
+            self.run_briefing(now)
+
+    def run_briefing(self, now: datetime | None = None) -> None:
+        try:
+            tasks, events = self.store.briefing_counts((now or datetime.now()).date().isoformat())
+            task_label = "task" if tasks == 1 else "tasks"
+            event_label = "event" if events == 1 else "events"
+            message = f"{tasks} open {task_label} due by today · {events} calendar {event_label} today."
+            self.notify("Daily briefing", message)
+            self.store.log_activity("routine", message, "ok")
+        except Exception:
+            log.exception("Daily briefing failed")
+            message = "The daily briefing could not read the local task or calendar data."
+            self.notify("Daily briefing", message)
+            self.store.log_activity("routine", message, "failed")
+        self.refresh("activity")

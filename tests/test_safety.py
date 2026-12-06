@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from snugger.config import Config
 from snugger.knownfolders import desktop, documents
@@ -49,11 +49,11 @@ class SafetyTests(unittest.TestCase):
         # An installed build stores its data under AppData\Local\Snugger. The
         # folder-name deny list must not block the application's own data.
         _check_parts(
-            Path(r"C:\Users\Test\AppData\Local\Snugger\data\notes\memo.txt")
+            PureWindowsPath(r"C:\Users\Test\AppData\Local\Snugger\data\notes\memo.txt")
         )
         with self.assertRaises(SafetyError):
             _check_parts(
-                Path(r"C:\Users\Test\AppData\Roaming\vendor\credentials\token.txt")
+                PureWindowsPath(r"C:\Users\Test\AppData\Roaming\vendor\credentials\token.txt")
             )
 
     def test_blocked_key_suffix(self) -> None:

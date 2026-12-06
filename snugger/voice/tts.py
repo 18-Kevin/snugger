@@ -7,6 +7,7 @@ speakers. Nothing is sent to a speech service.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import queue
 import re
@@ -17,6 +18,7 @@ import time
 import wave
 from pathlib import Path
 from typing import Callable
+from xml.sax.saxutils import escape
 
 import numpy as np
 import sounddevice as sd
@@ -46,6 +48,11 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 _PIPER: bool | None = None
 _SAPI_VOICES: list[tuple[str, str]] | None = None
+_SAPI_PITCH = {"warm": -1, "natural": 0, "bright": 2, "deep": -3}
+_SAPI_ASYNC = 1
+_SAPI_PURGE = 2
+_SAPI_XML = 8
+_SAPI_PLAIN = 16
 
 
 class PiperUnavailable(RuntimeError):
@@ -118,22 +125,32 @@ def sapi_rate(config: Config) -> int:
         pace = float(config.get("voice_rate", 1.0) or 1.0)
     except (TypeError, ValueError):
         pace = 1.0
+    if not math.isfinite(pace):
+        pace = 1.0
     factor = max(0.5, pace) * float(style.get("rate", 1.0))
     return max(-10, min(10, int(round((factor - 1.0) * 20))))
 
 
 def _apply_sapi_settings(voice, config: Config) -> None:
-    voice.Rate = sapi_rate(config)
     token_id = str(config.get("sapi_voice", "") or "")
-    if not token_id:
-        return
-    try:
-        for token in voice.GetVoices():
-            if str(token.Id) == token_id:
-                voice.Voice = token
-                return
-    except Exception:
-        return
+    if token_id:
+        try:
+            for token in voice.GetVoices():
+                if str(token.Id) == token_id:
+                    voice.Voice = token
+                    break
+        except Exception:
+            log.debug("The saved Windows voice is unavailable", exc_info=True)
+    voice.Rate = sapi_rate(config)
+
+
+def _sapi_payload(text: str, config: Config) -> tuple[str, int]:
+    style = str(config.get("voice_style", "warm")).lower()
+    pitch = _SAPI_PITCH.get(style, _SAPI_PITCH["warm"])
+    if pitch == 0:
+        return text, _SAPI_ASYNC | _SAPI_PLAIN
+    payload = f'<pitch middle="{pitch}">{escape(text)}</pitch>'
+    return payload, _SAPI_ASYNC | _SAPI_XML
 
 
 def _clean_for_speech(text: str) -> str:
@@ -199,7 +216,6 @@ class Speaker:
         self._cancel_through = 0
         self._voice = None
         self._voice_id = ""
-        self._sapi_voice = None
         self._lock = threading.Lock()
         self._load_error = ""
 
@@ -240,13 +256,6 @@ class Speaker:
             sd.stop()
         except Exception:
             pass
-        # The Windows fallback speaks asynchronously so it can be purged too.
-        voice = self._sapi_voice
-        if voice is not None:
-            try:
-                voice.Speak("", 3)  # async + purge the current utterance
-            except Exception:
-                pass
         self.speaking.clear()
 
     def shutdown(self) -> None:
@@ -319,29 +328,34 @@ class Speaker:
     def _speak_sapi(self, text: str, token: int = 0) -> None:
         if self._cancelled(token) or self._stop.is_set():
             return
+        import pythoncom
+        import win32com.client
+
         self.speaking.set()
         if self.on_state:
             self.on_state("speaking")
-        import win32com.client
-
-        voice = win32com.client.Dispatch("SAPI.SpVoice")
-        self._sapi_voice = voice
-        _apply_sapi_settings(voice, self.config)
+        pythoncom.CoInitialize()
+        voice = None
         try:
             if self._cancelled(token):
                 return
-            voice.Speak(text, 1)  # SVSFlagsAsync; Stop can purge it
-            if self._cancelled(token):
-                voice.Speak("", 3)
-                return
-            while (
-                not self._stop.is_set()
-                and self.speaking.is_set()
-                and voice.Status.RunningState != 1
-            ):
-                time.sleep(0.05)
+            voice = win32com.client.Dispatch("SAPI.SpVoice")
+            _apply_sapi_settings(voice, self.config)
+            payload, flags = _sapi_payload(text, self.config)
+            try:
+                voice.Speak(payload, flags)
+            except pythoncom.com_error:
+                if flags & _SAPI_PLAIN:
+                    raise
+                # Older voice engines can reject pitch markup.
+                voice.Speak(text, _SAPI_ASYNC | _SAPI_PLAIN)
+            while not voice.WaitUntilDone(50):
+                if self._stop.is_set() or self._cancelled(token):
+                    voice.Speak("", _SAPI_ASYNC | _SAPI_PURGE | _SAPI_PLAIN)
+                    break
         finally:
-            self._sapi_voice = None
+            voice = None
+            pythoncom.CoUninitialize()
             self.speaking.clear()
         if self.on_state:
             self.on_state("idle")

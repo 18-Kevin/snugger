@@ -43,9 +43,12 @@ uninstalling do not touch them accidentally. Files you ask Snugger to save go to
 1. Download `Snugger-<version>-windows-x64.zip` and its `.sha256` file, and
    check the hash as above.
 2. Extract it to a folder you control.
-3. Run `Snugger.exe`.
-4. To keep settings and data beside the program instead of in
-   `%LOCALAPPDATA%\Snugger`, start it once with `Snugger.exe --portable`.
+3. Run `Snugger.exe` from the extracted folder with its `_internal` directory
+   beside it.
+4. To keep settings and data beside the program, launch with
+   `Snugger.exe --portable` each time, or use a shortcut created with
+   `Snugger.exe --portable --shortcut`. Named profiles keep their own
+   subfolders under `profiles`.
 
 ## Run from source
 
@@ -99,7 +102,9 @@ the project, which is convenient for development.
 
 The public build uses **Windows SAPI**, which is already installed with Windows.
 Choose a voice in **Settings → Voice**. If no suitable voice is installed, add
-one in Windows Settings → Time & language → Speech.
+one in Windows Settings → Time & language → Speech, then restart Snugger.
+Pace controls the speaking speed. Tone also changes pitch on voices that
+support it.
 
 Piper is an optional owner-only extra because `piper-tts` is GPL-3.0-or-later.
 Do not add it to a proprietary public build unless you are prepared to comply
@@ -130,8 +135,9 @@ Every confirmation has **Deny** and **Allow**. Deny leaves the laptop untouched.
 - **Installed build:** quit Snugger from the tray, then run the new installer.
   It replaces the program files and keeps your settings, keys, tasks,
   conversations and cached mail. No Python packages are involved.
-- **Portable build:** quit Snugger, extract the new folder over the old one, and
-  run `Snugger.exe`. Keep your `data` folder if you used `--portable`.
+- **Portable build:** quit Snugger and extract the update to a new folder. If
+  you used `--portable`, copy your `config`, `data` and `profiles` folders
+  to the new folder, then launch there with `--portable`.
 - **Source build:** quit Snugger, replace the program files with the new release,
   keep your `config` and `data` folders, run
   `pip install -r requirements.txt` again, and check Settings → Intelligence.
@@ -139,6 +145,12 @@ Every confirmation has **Deny** and **Allow**. Deny leaves the laptop untouched.
 Back up `config` and `data` first if the release notes mention a migration. Do
 not copy `config` or `data` from someone else's machine. The DPAPI secrets are
 tied to the Windows account that created them.
+
+For a first move from source to the installer, quit both copies. On the same
+Windows account, back up the source `config`, `data` and `profiles`
+directories and copy them into `%LOCALAPPDATA%\Snugger` before the first
+installed launch. If the destination already contains data, keep both
+versions instead of replacing the destination.
 
 ## Uninstall
 
@@ -185,8 +197,15 @@ writes `dist\Snugger-<version>-source.zip` and a SHA-256 file.
 For the Python-free Windows build:
 
 ```powershell
+python -m pip install -r requirements-lock.txt pyinstaller==6.22.3
 python scripts\build_windows.py                 # folder + portable zip
 python scripts\build_windows.py --installer     # also needs Inno Setup 6.3+
+```
+
+Run the executable and installer smoke tests using the same Windows account:
+
+```powershell
+python scripts\verify_windows.py --version 1.1.0 --portable dist\Snugger\Snugger.exe --installer dist\Snugger-1.1.0-installer.exe
 ```
 
 The build excludes Piper and owner-only packages, ships LICENSE, COPYRIGHT,

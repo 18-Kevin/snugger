@@ -17,7 +17,7 @@ import json
 import re
 from dataclasses import dataclass
 from enum import IntEnum
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Callable
 
 from .config import Config
@@ -123,7 +123,7 @@ def _within(path: Path, roots: list[Path]) -> bool:
     return False
 
 
-def _check_parts(path: Path) -> None:
+def _check_parts(path: PurePath) -> None:
     lowered = [part.lower() for part in path.parts]
     for part in lowered:
         if part in BLOCKED_PARTS:

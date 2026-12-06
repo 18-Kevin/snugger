@@ -47,12 +47,11 @@ def _apply_portable(argv: list[str]) -> list[str]:
     """Keep config and data beside the program when explicitly requested."""
     if "--portable" not in argv:
         return argv
-    if not os.environ.get("SNUGGER_HOME"):
-        if getattr(sys, "frozen", False):
-            base = Path(sys.executable).resolve().parent
-        else:
-            base = PROJECT_ROOT
-        os.environ["SNUGGER_HOME"] = str(base)
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = PROJECT_ROOT
+    os.environ["SNUGGER_PORTABLE_ROOT"] = str(base)
     return [item for item in argv if item != "--portable"]
 
 
@@ -101,15 +100,56 @@ def _diagnostics_path(raw: str) -> Path:
 
 
 def _attach_console() -> None:
-    """Let a windowed build print when started from an existing terminal."""
+    """Open CLI streams for a windowed build, retaining redirected handles."""
     if sys.platform != "win32" or sys.stdout is not None:
         return
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel.GetStdHandle.restype = wintypes.HANDLE
+    kernel.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel.GetFileType.restype = wintypes.DWORD
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.DuplicateHandle.argtypes = [
+        wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE,
+        ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, wintypes.BOOL,
+        wintypes.DWORD,
+    ]
+    kernel.DuplicateHandle.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.AttachConsole.argtypes = [wintypes.DWORD]
+    kernel.AttachConsole.restype = wintypes.BOOL
+    process = kernel.GetCurrentProcess()
+
+    def redirected(number: int):
+        handle = kernel.GetStdHandle(number)
+        if not handle or kernel.GetFileType(handle) not in (1, 3):
+            return None
+        copy = wintypes.HANDLE()
+        if not kernel.DuplicateHandle(
+            process, handle, process, ctypes.byref(copy), 0, False, 2
+        ):
+            return None
+        try:
+            fd = msvcrt.open_osfhandle(copy.value, os.O_WRONLY | os.O_BINARY)
+        except OSError:
+            kernel.CloseHandle(copy)
+            return None
+        return os.fdopen(fd, "w", encoding="utf-8", buffering=1)
+
+    sys.stdout = redirected(-11)  # STD_OUTPUT_HANDLE
+    sys.stderr = redirected(-12)  # STD_ERROR_HANDLE
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    kernel.AttachConsole(-1)  # ATTACH_PARENT_PROCESS
     try:
-        if not ctypes.windll.kernel32.AttachConsole(-1):
-            return
-        sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
-        sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
-    except Exception:
+        if sys.stdout is None:
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+        if sys.stderr is None:
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    except OSError:
         pass
 
 
@@ -189,7 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         from snugger.startup import create_desktop_shortcut
 
         ok, message = create_desktop_shortcut()
-        print(message)
+        if sys.stdout is not None:
+            print(message)
         return 0 if ok else 1
 
     _set_app_id()
@@ -216,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setStyle("Fusion")
     icons.ensure_app_icon_loaded()
 
-    instance = SingleInstance(instance_key(PROFILE), app)
+    instance = SingleInstance(instance_key(PROFILE, LOCK_FILE.parent), app)
 
     if "--show" in argv:
         return 0 if instance.notify_existing(1_200) else 1

@@ -33,10 +33,13 @@ INCLUDE_FILES = (
     "COPYRIGHT",
     "NOTICE",
     "SECURITY.md",
+    ".gitignore",
+    ".github/workflows/ci.yml",
     "scripts/make_assets.py",
     "scripts/lock_dependencies.py",
     "scripts/make_sbom.py",
     "scripts/build_windows.py",
+    "scripts/verify_windows.py",
 )
 EXCLUDE_PARTS = {
     ".git",
@@ -63,6 +66,13 @@ EXCLUDE_SUFFIXES = {
     ".onnx.json",
     ".zip",
     ".sha256",
+    ".exe",
+    ".dll",
+    ".msi",
+    ".pem",
+    ".key",
+    ".wav",
+    ".mp3",
 }
 EXCLUDE_NAMES = {
     "secrets.dat",
@@ -89,6 +99,8 @@ def version() -> str:
 
 
 def allowed(path: Path) -> bool:
+    if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
+        return False
     relative = path.relative_to(ROOT)
     normalized = relative.as_posix().lower()
     if normalized == "assets/voices" or normalized.startswith("assets/voices/"):
@@ -100,7 +112,7 @@ def allowed(path: Path) -> bool:
         return False
     if relative.suffix.lower() in EXCLUDE_SUFFIXES:
         return False
-    if relative.name.startswith(".env"):
+    if relative.name.lower().startswith(".env"):
         return False
     return True
 

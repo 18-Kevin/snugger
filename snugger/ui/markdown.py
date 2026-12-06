@@ -12,7 +12,7 @@ from __future__ import annotations
 import html
 import re
 from functools import lru_cache
-from pathlib import Path
+from pathlib import PureWindowsPath
 
 from PySide6.QtGui import QFont, QTextDocument
 
@@ -145,7 +145,7 @@ def friendly_user_text(text: str) -> str:
         if stripped.startswith("- "):
             raw = stripped[2:].strip().strip('"')
             if raw:
-                names.append(Path(raw).name)
+                names.append(PureWindowsPath(raw).name)
             continue
         if not stripped:
             continue
