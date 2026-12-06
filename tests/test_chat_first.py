@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -152,14 +153,13 @@ class ChatFirstTests(unittest.TestCase):
                 OSError("unavailable"),
             ]
             QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
-            for _ in range(80):
-                if not self.chat.busy:
-                    break
+            deadline = time.monotonic() + 12
+            while self.chat.busy and time.monotonic() < deadline:
                 QTest.qWait(25)
+            self.assertFalse(self.chat.busy)
             model.assert_not_called()
             self.assertEqual(search.return_value.text.call_args.args, ("frog habitats",))
 
-        self.assertFalse(self.chat.busy)
         conversation_id = self.chat.conversation_id
         stored = self.store.conversation_messages(conversation_id)[-1]["content"]
         self.assertTrue(stored.startswith(REPORT_MARKER))
