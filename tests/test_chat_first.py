@@ -18,6 +18,7 @@ from snugger.store import Store
 from snugger.timeparse import parse_event_request
 from snugger.tools import build_registry
 from snugger.ui.conversations import ConversationPicker
+from snugger.ui.artifacts import write_artifact
 from snugger.window import MainWindow
 
 
@@ -149,3 +150,47 @@ class ChatFirstTests(unittest.TestCase):
         self.assertIsNone(self.chat._event_fields)
         self.assertEqual(len(self.store.events_on(tomorrow.isoformat())), 1)
         self.assertEqual(self.chat.input.toPlainText(), "Schedule music practice tomorrow")
+
+    def test_artifact_scope_preview_export_and_navigation(self) -> None:
+        panel = self.chat.artifacts
+        first = self.chat.conversation_id
+        panel.create("Fractions worksheet", "md", "# Fractions")
+        APP.processEvents()
+        self.assertTrue(panel.isVisible())
+        self.assertEqual(self.chat.splitter.orientation(), Qt.Orientation.Horizontal)
+        self.window.resize(760, 530)
+        APP.processEvents()
+        self.assertEqual(self.chat.splitter.orientation(), Qt.Orientation.Vertical)
+        self.assertTrue(self.chat.chat_content.isHidden())
+        self.assertTrue(panel.export_button.isVisible())
+        artifact_id = panel.artifact_id
+        panel.editor.setPlainText("# Fractions\n\nAdd one half and one quarter.")
+        panel.tabs.setCurrentIndex(1)
+        self.assertIn("Add one half", panel.preview.toPlainText())
+        exported = self.store.db_path.parent / "worksheet.md"
+        write_artifact(exported, panel.editor.toPlainText().encode("utf-8"))
+        self.assertIn("one quarter", exported.read_text(encoding="utf-8"))
+        panel.close_panel()
+        self.assertTrue(self.chat.chat_content.isVisible())
+        self.chat.new_chat()
+        self.assertNotEqual(first, self.chat.conversation_id)
+        self.assertTrue(panel.isHidden())
+        self.assertIsNone(self.store.get_artifact(self.chat.conversation_id, artifact_id))
+        self.window.open_conversation(first)
+        panel.open_panel()
+        self.assertIn("one quarter", panel.editor.toPlainText())
+        self.chat.new_temporary()
+        self.assertTrue(panel.isHidden())
+        panel.create()
+        self.assertFalse(panel.conversation_id)
+        self.assertEqual(len(self.store.list_artifacts(first)), 1)
+        self.assertTrue(self.store.delete_conversation(first))
+        self.assertEqual(self.store.list_artifacts(first), [])
+
+    def test_voice_preview_uses_entered_text(self) -> None:
+        settings = self.window.pages["settings"]
+        sample = "Let's work through two different examples."
+        settings.voice_preview_text.setText(sample)
+        with patch.object(self.window.speaker, "say") as speak:
+            settings._preview_voice()
+        speak.assert_called_once_with(sample)

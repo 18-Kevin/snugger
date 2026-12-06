@@ -387,6 +387,7 @@ class Meter(QWidget):
 class ChatBubble(QWidget):
     edit_requested = Signal(int)
     branch_requested = Signal(int)
+    artifact_requested = Signal(str, QWidget)
 
     def __init__(
         self,
@@ -404,6 +405,7 @@ class ChatBubble(QWidget):
         self._actions_widget: QWidget | None = None
         self._edit_button: QPushButton | None = None
         self._branch_button: QPushButton | None = None
+        self._artifact_enabled = False
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 3, 0, 3)
         outer.setSpacing(10)
@@ -411,7 +413,7 @@ class ChatBubble(QWidget):
         bubble = QFrame()
         bubble.setObjectName("UserBubble" if role == "user" else "AssistantBubble")
         bubble.setMaximumWidth(640)
-        bubble.setMinimumWidth(260 if role == "user" else 440)
+        bubble.setMinimumWidth(250 if role == "user" else 400)
         inner = QVBoxLayout(bubble)
         inner.setContentsMargins(14, 10, 14, 9)
         inner.setSpacing(4)
@@ -487,6 +489,12 @@ class ChatBubble(QWidget):
         self._copy_code_button.setToolTip("Copy the fenced code in this message")
         self._copy_code_button.clicked.connect(self.copy_code)
         actions.addWidget(self._copy_code_button)
+        if role != "user":
+            self._artifact_button = self._action_button("Open in editor")
+            self._artifact_button.clicked.connect(
+                lambda: self.artifact_requested.emit(self._raw_text, self._artifact_button)
+            )
+            actions.addWidget(self._artifact_button)
         if role == "user":
             self._edit_button = self._action_button("Edit")
             self._edit_button.clicked.connect(
@@ -510,6 +518,12 @@ class ChatBubble(QWidget):
             self._branch_button.setVisible(stored)
         if hasattr(self, "_copy_code_button"):
             self._copy_code_button.setVisible(has_code(self._raw_text))
+        if hasattr(self, "_artifact_button"):
+            self._artifact_button.setVisible(stored and self._artifact_enabled)
+
+    def enable_artifact_action(self) -> None:
+        self._artifact_enabled = True
+        self._sync_action_visibility()
 
     def set_message_id(self, message_id: int) -> None:
         """Attach actions once the stored row id is known."""
@@ -543,6 +557,7 @@ class ChatBubble(QWidget):
         for button in (
             getattr(self, "_copy_button", None),
             getattr(self, "_copy_code_button", None),
+            getattr(self, "_artifact_button", None),
             self._edit_button,
             self._branch_button,
         ):

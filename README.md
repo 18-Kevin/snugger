@@ -25,6 +25,14 @@ steps.
 
 ## What it can do
 
+- **Editable artifacts** — open a saved reply in the editor or start with
+  **+ → New artifact**. Markdown and CSV have local previews. Export source
+  files, Word documents, PowerPoint presentations or Excel workbooks. Use
+  `---` on its own line to start a new slide when exporting to PowerPoint.
+- **Reviewed drafts** — choose **+ → Plan, draft, and review** for a written
+  deliverable that benefits from three model passes. Saved conversations
+  checkpoint each pass, so **Resume reviewed draft** can finish after a
+  cancellation or provider outage. The workflow uses your provider policy.
 - **Tasks and reminders** — natural dates such as “tomorrow at 5pm”, “in 40
   minutes”, “next Friday”. Reminders arrive as tray notifications and speech.
 - **Calendar** — a local month view with a day agenda. Try “Schedule my

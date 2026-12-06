@@ -230,6 +230,9 @@ class MainWindow(QMainWindow):
             self.config.set("theme", key)
             return True
 
+        if chat is not None and not chat.artifacts.flush():
+            return False
+        open_artifact = chat.artifacts.artifact_id if chat and not chat.artifacts.isHidden() else None
         page = self.current_page
         temporary = bool(getattr(chat, "_temporary", False)) if chat else False
         temporary_rows: list[dict] = []
@@ -282,6 +285,8 @@ class MainWindow(QMainWindow):
             if restored is not None:
                 if temporary:
                     restored.load_ephemeral(temporary_rows)
+                elif open_artifact is not None:
+                    restored.artifacts.open_panel(open_artifact)
                 if draft:
                     restored.input.setPlainText(draft)
                     restored._resize_input()
@@ -418,7 +423,7 @@ class MainWindow(QMainWindow):
         rows = self.store.list_conversations(limit=24)
         snapshot = tuple(
             (int(row["id"]), str(row["title"]), bool(row["favourite"]))
-            for row in rows if row.get("message_count") or row.get("project")
+            for row in rows if row.get("message_count") or row.get("project") or row.get("has_artifacts")
         )
         if snapshot != self._recent_snapshot:
             self._recent_snapshot = snapshot
@@ -601,6 +606,10 @@ class MainWindow(QMainWindow):
     def quit(self) -> None:
         if self._cleaned:
             return
+        if not self.pages["chat"].artifacts.flush():
+            self.show_page("chat")
+            self.pages["chat"].artifacts.open_panel()
+            return
         self._cleaned = True
         self._quitting = True
         try:
@@ -648,7 +657,7 @@ class MainWindow(QMainWindow):
                 )
             return
         self.quit()
-        event.accept()
+        event.setAccepted(self._quitting)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

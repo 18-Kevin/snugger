@@ -2066,12 +2066,21 @@ class LLMClient:
         temperature: float | None = None,
         on_chunk: Callable[[str], None] | None = None,
         stop_event: threading.Event | None = None,
+        *,
+        prefer_reasoning: bool = False,
+        output_limit: int | None = None,
     ) -> LLMResult:
         if stop_event is not None and stop_event.is_set():
             return LLMResult(cancelled=True, finish_reason="cancelled")
         providers = self.providers()
         if not providers:
             return LLMResult(error=self._unavailable_error())
+        auto = str(self.config.get("llm_provider", DEFAULT_PROVIDER) or "auto").lower() == "auto"
+        if auto and prefer_reasoning:
+            providers = sorted(
+                providers,
+                key=lambda provider: not is_reasoning_model(provider, self._model(provider)),
+            )
         errors: list[str] = []
         last_error: ProviderError | None = None
         emitted = False
@@ -2098,6 +2107,8 @@ class LLMClient:
                 if stop_event is not None and stop_event.is_set():
                     return LLMResult(cancelled=True, finish_reason="cancelled")
                 options = self.generation_options(provider, model, history)
+                if output_limit is not None:
+                    options.max_output_tokens = min(options.max_output_tokens, output_limit)
                 if temperature is not None:
                     options.temperature = float(temperature)
                 try:

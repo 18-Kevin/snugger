@@ -430,7 +430,7 @@ class ConversationPicker(QDialog):
             return
         dialog = ConfirmDialog(
             "Delete this conversation?",
-            f"“{conversation.get('title')}” and all of its messages will be "
+            f"“{conversation.get('title')}” and its messages and artifacts will be "
             "removed from this laptop. Other conversations are not affected.",
             self,
         )

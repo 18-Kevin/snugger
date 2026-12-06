@@ -541,6 +541,17 @@ _QSS = Template(
         font-size: 13px;
         font-weight: 600;
     }
+    QFrame#ArtifactPanel {
+        background: $card_alt;
+        border-left: 1px solid $line;
+    }
+    QPlainTextEdit {
+        color: $ink;
+        background: $card;
+        border: 1px solid $line;
+        border-radius: 7px;
+        padding: 7px;
+    }
     QLabel#ChatGreeting {
         color: $ink;
     }

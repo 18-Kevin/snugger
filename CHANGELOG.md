@@ -1,0 +1,19 @@
+# Changelog
+
+## 1.1.2-dev
+
+- Added a local, conversation-scoped artifact editor. Markdown and CSV have
+  previews. Exports include raw source, DOCX, PPTX, and XLSX. Spreadsheet
+  exports preserve formula-shaped inputs as literal text.
+- Added a reviewed-draft workflow with planning, drafting, and review passes.
+  Each completed pass is saved in the conversation and can be resumed after a
+  provider error or an interruption. Auto can prefer reasoning-capable models
+  for planning and review. The workflow uses the existing provider policy.
+- Added custom text for voice previews using the selected local speech engine.
+- Enabled Windows build and verification CI on the development branch.
+
+## 1.1.1-dev
+
+- Rebuilt the desktop interface around chat, recent conversations and projects.
+- Added optional mascot, offline arithmetic and inline calendar drafts.
+- Isolated unsent chat drafts and attachments by conversation.

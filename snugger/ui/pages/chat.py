@@ -8,7 +8,7 @@ import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QDialog,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QProgressBar,
     QScrollArea,
+    QSplitter,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -27,11 +28,14 @@ from PySide6.QtWidgets import (
 from ...calculator import calculate_request
 from ...documents import MAX_FILE_BYTES, SUPPORTED_SUFFIXES
 from ...knownfolders import documents
+from ...reviewed_draft import DRAFT_PREFIX, RESUME_REQUEST, is_reviewed_draft
 from ...safety import SafetyError, resolve_read_path
 from ...timeparse import human_when, parse_event_request
 from ...tools.base import ToolContext
 from .. import icons
+from ..artifacts import ArtifactPanel, code_format
 from ..conversations import ConversationPicker, MessageEditDialog, SummaryDialog
+from ..markdown import extract_code_blocks
 from ..mascot import Mascot
 from ..theme import PALETTE, display_font
 from ..utils import clear_layout
@@ -107,7 +111,22 @@ class ChatPage(QWidget):
         self._schedule_card: QFrame | None = None
         self._schedule_prompt = ""
 
-        outer = QVBoxLayout(self)
+        workspace = QHBoxLayout(self)
+        workspace.setContentsMargins(0, 0, 0, 0)
+        self.splitter = QSplitter()
+        self.splitter.setChildrenCollapsible(False)
+        workspace.addWidget(self.splitter)
+        self.chat_content = QWidget()
+        self.artifacts = ArtifactPanel(window.store)
+        self.artifacts.closed.connect(self.focus_input)
+        self.artifacts.changed.connect(self._refresh_header)
+        self.splitter.addWidget(self.chat_content)
+        self.splitter.addWidget(self.artifacts)
+        self.splitter.setStretchFactor(0, 2)
+        self.splitter.setStretchFactor(1, 1)
+        self.artifacts.hide()
+
+        outer = QVBoxLayout(self.chat_content)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
@@ -270,6 +289,8 @@ class ChatPage(QWidget):
         self.stream_reset.connect(self._on_stream_reset)
         self.meta_ready.connect(self._on_meta)
         self.summary_ready.connect(self._on_summary)
+        self.artifacts.visibility_changed.connect(self._sync_artifact_layout)
+        self.chat_content.installEventFilter(self)
         self._load_history()
         self.refresh_connection()
 
@@ -291,10 +312,21 @@ class ChatPage(QWidget):
         self._is_empty = empty
         for widget in (self.empty_top, self.empty_bottom):
             widget.setVisible(empty)
-        self.welcome.setVisible(empty and self._schedule_card is None)
+        self._sync_welcome()
         self.scroll.setVisible(not empty)
         self.title.setVisible(not empty and bool(self._conversation_title))
         self.refresh_mascot()
+
+    def _sync_welcome(self) -> None:
+        self.welcome.setVisible(self._is_empty and self._schedule_card is None)
+
+    def _sync_artifact_layout(self) -> None:
+        panel_open = not self.artifacts.isHidden()
+        compact = self.splitter.orientation() == Qt.Orientation.Vertical
+        self.chat_content.setVisible(not (panel_open and compact))
+        if panel_open and not compact and self.artifacts.width() < 340:
+            panel_width = min(390, self.width() // 2)
+            self.splitter.setSizes([self.width() - panel_width, panel_width])
 
     def set_confirmation_pending(self, pending: bool) -> None:
         self._awaiting_confirmation = pending
@@ -326,9 +358,20 @@ class ChatPage(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        width = min(720, max(1, self.width() - 54))
+        orientation = Qt.Orientation.Horizontal if self.width() >= 810 else Qt.Orientation.Vertical
+        if self.splitter.orientation() != orientation:
+            self.splitter.setOrientation(orientation)
+            self._sync_artifact_layout()
+
+    def eventFilter(self, target, event) -> bool:
+        if target is self.chat_content and event.type() == QEvent.Type.Resize:
+            self._resize_workspace(event.size().width())
+        return super().eventFilter(target, event)
+
+    def _resize_workspace(self, available: int) -> None:
+        width = min(720, max(1, available - 54))
         self.composer.setFixedWidth(width)
-        side = max(24, (self.width() - 760) // 2)
+        side = max(18, (available - 760) // 2)
         self.messages.setContentsMargins(side, 10, side, 20)
         self.title.setContentsMargins(side, 0, side, 0)
 
@@ -340,10 +383,12 @@ class ChatPage(QWidget):
         self._last_user_bubble = None
         self._followup_row = None
         if self._temporary:
+            self.artifacts.set_scope(0)
             self._refresh_header()
             self._set_empty(True)
             return
         self.conversation_id = self.window.store.active_conversation_id()
+        self.artifacts.set_scope(self.conversation_id)
         self._refresh_header()
         rows = self.window.store.conversation_messages(self.conversation_id, 200)
         if not rows:
@@ -373,6 +418,7 @@ class ChatPage(QWidget):
         if self._busy:
             return False
         self.window.store.clear_all_conversations()
+        self.artifacts.set_scope(0)
         self.window.chat_drafts.clear()
         self.input.clear()
         self._clear_attachments()
@@ -384,6 +430,7 @@ class ChatPage(QWidget):
         """Show a temporary conversation again after an interface rebuild."""
         clear_layout(self.messages)
         self._temporary = True
+        self.artifacts.set_scope(0)
         self.conversation_id = 0
         self._stream_bubble = None
         self._last_answer_bubble = None
@@ -414,7 +461,7 @@ class ChatPage(QWidget):
             self._send_or_stop()
 
     def load_conversation(self, conversation_id: int) -> None:
-        if self._busy:
+        if self._busy or not self.artifacts.flush():
             return
         if not self.window.store.set_active_conversation(int(conversation_id)):
             self.window.notify("Conversation", "That conversation no longer exists.")
@@ -461,6 +508,9 @@ class ChatPage(QWidget):
         bubble = ChatBubble(role, text, timestamp, meta, message_id)
         bubble.edit_requested.connect(self._edit_message)
         bubble.branch_requested.connect(self._branch_message)
+        if role == "assistant" and not self._temporary:
+            bubble.enable_artifact_action()
+            bubble.artifact_requested.connect(self._artifact_from_reply)
         self.messages.addWidget(bubble)
         if role != "user":
             self._last_answer_bubble = bubble
@@ -533,6 +583,9 @@ class ChatPage(QWidget):
             return
         if not message:
             message = "Please review the attached file(s)."
+        if self._attachments and is_reviewed_draft(message):
+            self.status_label.setText("Reviewed drafting uses the written request. Remove its attachments to continue.")
+            return
         event = parse_event_request(message) if not self._attachments else None
         if event is not None:
             self._open_schedule(*event, prompt=message)
@@ -567,6 +620,11 @@ class ChatPage(QWidget):
         menu = QMenu(self.tools_button)
         menu.addAction("Attach a document…", self.attach_file).setEnabled(not self._busy)
         menu.addAction("Schedule an event…", lambda: self._open_schedule()).setEnabled(not self._busy)
+        menu.addAction("Open artifacts", lambda: self.artifacts.open_panel()).setEnabled(not self._temporary)
+        menu.addAction("New artifact…", lambda: self.artifacts.create()).setEnabled(not self._temporary)
+        menu.addAction("Plan, draft, and review", self._start_reviewed_draft).setEnabled(not self._busy)
+        if not self._temporary and self.window.store.get_reviewed_draft(self.conversation_id):
+            menu.addAction(RESUME_REQUEST, lambda: self.send(RESUME_REQUEST)).setEnabled(not self._busy)
         menu.addSection("Start with a prompt")
         for label, prompt in (
             ("Search the web", "Search the web for "),
@@ -586,6 +644,29 @@ class ChatPage(QWidget):
         ):
             panels.addAction(label, lambda key=name: self.window.show_page(key))
         menu.exec(self.tools_button.mapToGlobal(self.tools_button.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def _start_reviewed_draft(self) -> None:
+        draft = self.input.toPlainText().strip()
+        if not is_reviewed_draft(draft):
+            self.input.setPlainText(f"{DRAFT_PREFIX} {draft}")
+            self.input.moveCursor(QTextCursor.MoveOperation.End)
+        self.status_label.setText("Uses up to three model passes on this request.")
+        self.focus_input()
+
+    def _artifact_from_reply(self, reply: str, anchor: QWidget) -> None:
+        if self._temporary:
+            return
+        menu = QMenu(anchor)
+        menu.addAction("Open reply as Markdown", lambda: self.artifacts.create("Chat reply", "md", reply))
+        for index, (language, code) in enumerate(extract_code_blocks(reply), 1):
+            name = f"{language or 'Code'} block {index}"
+            kind = code_format(language)
+            action = menu.addAction(name)
+            action.triggered.connect(
+                lambda _, title=name, key=kind, text=code: self.artifacts.create(title, key, text)
+            )
+        menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
         menu.deleteLater()
 
     def _open_schedule(
@@ -649,7 +730,7 @@ class ChatPage(QWidget):
             self._event_fields = None
             self._schedule_prompt = ""
             self.prompt_box.show()
-            self.welcome.setVisible(self._is_empty)
+            self._sync_welcome()
             self.refresh_connection()
 
     def _save_schedule(self) -> None:
@@ -1027,7 +1108,7 @@ class ChatPage(QWidget):
         self._refresh_header()
 
     def new_chat(self) -> None:
-        if self._busy:
+        if self._busy or not self.artifacts.flush():
             return
         self.window.cancel_voice_followup(reset_count=True)
         self._spoken_request = False
@@ -1041,6 +1122,7 @@ class ChatPage(QWidget):
             current is None or current.get("project")
             or self.conversation_id in self.window.chat_drafts
             or self.window.store.conversation_messages(self.conversation_id, limit=1)
+            or self.window.store.list_artifacts(self.conversation_id)
         ):
             self.conversation_id = self.window.store.create_conversation()
         self.input.clear()
@@ -1050,7 +1132,7 @@ class ChatPage(QWidget):
         self.input.setFocus()
 
     def new_temporary(self) -> None:
-        if self._busy:
+        if self._busy or not self.artifacts.flush():
             return
         self._save_draft()
         self.window.assistant.clear_ephemeral()

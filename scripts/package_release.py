@@ -29,6 +29,7 @@ INCLUDE_FILES = (
     "requirements-owner.txt",
     "requirements-lock.txt",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "COPYRIGHT",
     "NOTICE",

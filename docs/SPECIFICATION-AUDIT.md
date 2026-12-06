@@ -52,3 +52,17 @@ Specialist agent coordination, crash-resumable jobs, editable artifact panels,
 advanced academic computation, capability-based routing and an approved
 signature voice remain open. The Windows audio paths need real-device testing.
 See [development status](V1.1-STATUS.md) for verification and handoff details.
+
+## Reviewed drafting and editable artifacts
+
+Snugger can plan, draft and review a written deliverable using up to three
+model passes. The request and completed passes are checkpointed per saved
+conversation. A temporary chat keeps them in memory. These passes use a
+tool-free context containing the request and prior passes. They can review
+written work without claiming an external check took place.
+
+The artifact panel supports local editing and previews for Markdown and CSV.
+It exports editable Word, PowerPoint and Excel files alongside plain text and
+code source. Large-window split view and compact-window editing are available.
+Automated workspace execution, arbitrary job graphs, live document editing with
+external applications, and visual chart authoring remain open.

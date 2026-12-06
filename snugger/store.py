@@ -15,7 +15,7 @@ from .paths import DATABASE_FILE
 
 log = get_logger("snugger.store")
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -138,6 +138,35 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     content TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    format TEXT NOT NULL,
+    content TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_conversation
+    ON artifacts(conversation_id, updated_at);
+CREATE TRIGGER IF NOT EXISTS remove_conversation_artifacts
+    AFTER DELETE ON conversations
+BEGIN
+    DELETE FROM artifacts WHERE conversation_id = OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS reviewed_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL UNIQUE,
+    goal TEXT NOT NULL,
+    steps TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TRIGGER IF NOT EXISTS remove_conversation_reviewed_draft
+    AFTER DELETE ON conversations
+BEGIN
+    DELETE FROM reviewed_drafts WHERE conversation_id = OLD.id;
+END;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(done, due_at);
 CREATE INDEX IF NOT EXISTS idx_events_start ON events(starts_at);
 CREATE INDEX IF NOT EXISTS idx_mail_received ON mail(received_at);
@@ -225,8 +254,11 @@ class Store:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
+            version = int(self._conn.execute("PRAGMA user_version").fetchone()[0] or 0)
+            if existed and version < SCHEMA_VERSION:
+                self._backup_before_migration()
             self._conn.executescript(SCHEMA)
-            self._migrate(existed)
+            self._migrate(version)
             self._conn.commit()
             self._ensure_active_conversation()
 
@@ -236,18 +268,15 @@ class Store:
 
     # ------------------------------------------------------------- migrations
 
-    def _migrate(self, existed: bool) -> None:
+    def _migrate(self, version: int) -> None:
         """Bring an older database forward without losing stored data.
 
         The version is recorded with ``PRAGMA user_version``. A copy of the
         database is kept before the first migration so a failed upgrade can be
         inspected or restored. Every step is idempotent.
         """
-        version = int(self._conn.execute("PRAGMA user_version").fetchone()[0] or 0)
         if version >= SCHEMA_VERSION:
             return
-        if existed:
-            self._backup_before_migration()
         with self._conn:
             message_columns = self._table_columns("messages")
             if "conversation_id" not in message_columns:
@@ -915,6 +944,7 @@ class Store:
             "SELECT c.*, "
             "(SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) "
             "AS message_count, "
+            "EXISTS (SELECT 1 FROM artifacts a WHERE a.conversation_id = c.id) AS has_artifacts, "
             "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
             "ORDER BY m.id DESC LIMIT 1) AS preview "
             "FROM conversations c WHERE "
@@ -976,6 +1006,82 @@ class Store:
             self._conn.commit()
         self._active_id = 0
         self._ensure_active_conversation()
+
+    # -------------------------------------------------------------- artifacts
+
+    def list_artifacts(self, conversation_id: int) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT id, title, format, updated_at FROM artifacts "
+            "WHERE conversation_id = ? ORDER BY updated_at DESC, id DESC",
+            (conversation_id,),
+        )
+
+    def get_artifact(self, conversation_id: int, artifact_id: int) -> dict[str, Any] | None:
+        return self._one(
+            "SELECT * FROM artifacts WHERE conversation_id = ? AND id = ?",
+            (conversation_id, artifact_id),
+        )
+
+    def create_artifact(self, conversation_id: int, title: str, format_name: str, content: str) -> int:
+        stamp = now_iso()
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "INSERT INTO artifacts (conversation_id, title, format, content, updated_at) "
+                "SELECT id, ?, ?, ?, ? FROM conversations WHERE id = ?",
+                (title, format_name, content, stamp, conversation_id),
+            )
+            if not result.rowcount:
+                return 0
+            self._conn.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (stamp, conversation_id),
+            )
+            return int(result.lastrowid)
+
+    def update_artifact(
+        self, conversation_id: int, artifact_id: int, title: str, format_name: str, content: str,
+    ) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE artifacts SET title = ?, format = ?, content = ?, updated_at = ? "
+                "WHERE conversation_id = ? AND id = ?",
+                (title, format_name, content, now_iso(), conversation_id, artifact_id),
+            )
+            return result.rowcount > 0
+
+    def delete_artifact(self, conversation_id: int, artifact_id: int) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "DELETE FROM artifacts WHERE conversation_id = ? AND id = ?",
+                (conversation_id, artifact_id),
+            )
+            return result.rowcount > 0
+
+    def start_reviewed_draft(self, conversation_id: int, goal: str) -> int:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "INSERT OR REPLACE INTO reviewed_drafts (conversation_id, goal) "
+                "SELECT id, ? FROM conversations WHERE id = ?",
+                (goal, conversation_id),
+            )
+            return int(result.lastrowid) if result.rowcount else 0
+
+    def get_reviewed_draft(self, conversation_id: int) -> dict[str, Any] | None:
+        row = self._one(
+            "SELECT * FROM reviewed_drafts WHERE conversation_id = ?",
+            (conversation_id,),
+        )
+        if row is not None:
+            row["steps"] = json.loads(row["steps"])
+        return row
+
+    def checkpoint_reviewed_draft(self, draft_id: int, steps: list[dict[str, str]]) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE reviewed_drafts SET steps = ? WHERE id = ?",
+                (json.dumps(steps, ensure_ascii=False), draft_id),
+            )
+            return result.rowcount > 0
 
     # --------------------------------------------------------------- messages
 
@@ -1048,6 +1154,7 @@ class Store:
     def clear_messages(self) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM messages")
+            self._conn.execute("DELETE FROM reviewed_drafts")
             self._conn.execute("UPDATE conversations SET summary = ''")
             self._conn.commit()
 

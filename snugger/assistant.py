@@ -17,6 +17,7 @@ from .context import (
 )
 from .llm import LLMClient, LLMResult
 from .logging_setup import get_logger
+from .reviewed_draft import is_reviewed_draft, run_reviewed_draft
 from .safety import SafetyGate
 from .store import Store
 from .tools.base import ToolContext, ToolRegistry
@@ -303,14 +304,22 @@ Things you already know about the person:
                 conversation = None
                 conversation_id = 0
                 self._ephemeral_history.append({"role": "user", "text": text})
-            if local_reply is not None:
+            if local_reply is not None or is_reviewed_draft(text):
+                reply, meta = (
+                    (local_reply, "Calculated locally")
+                    if local_reply is not None
+                    else run_reviewed_draft(
+                        text, self.store, self.llm, conversation_id,
+                        ctx.stop_event, on_status,
+                    )
+                )
                 if persist:
-                    self.store.add_message("assistant", local_reply, conversation_id)
+                    self.store.add_message("assistant", reply, conversation_id)
                 else:
-                    self._ephemeral_history.append({"role": "assistant", "text": local_reply})
-                if on_meta:
-                    on_meta("Calculated locally", False)
-                return local_reply
+                    self._ephemeral_history.append({"role": "assistant", "text": reply})
+                if on_meta and meta:
+                    on_meta(meta, False)
+                return reply
             history, system = self._context(
                 text, conversation_id, conversation, persist
             )

@@ -629,6 +629,13 @@ class SettingsPage(QWidget):
         self.followup_toggle.toggled.connect(self._save_voice)
         body.addWidget(follow_row)
 
+        self.voice_preview_text = QLineEdit()
+        self.voice_preview_text.setMaxLength(240)
+        self.voice_preview_text.setPlaceholderText("Optional text for the voice preview")
+        self.voice_preview_text.setAccessibleName("Voice preview text")
+        self.voice_preview_text.returnPressed.connect(self._preview_voice)
+        body.addWidget(self.voice_preview_text)
+
         actions = QHBoxLayout()
         actions.setSpacing(8)
         preview = PillButton("Preview voice", "volume", "ghost")
@@ -1900,7 +1907,8 @@ class SettingsPage(QWidget):
         else:
             self.voice_status.setText("Speaking with the selected Windows voice.")
         self.window.speaker.say(
-            "Hello. This is how I sound. If this is too quick or too flat, change the "
+            self.voice_preview_text.text().strip()
+            or "Hello. This is how I sound. If this is too quick or too flat, change the "
             "character or the tone and try again."
         )
 
@@ -1955,7 +1963,7 @@ class SettingsPage(QWidget):
     def _clear_chat(self) -> None:
         dialog = ConfirmDialog(
             "Clear all chat history?",
-            "Stored conversations, messages and any unsent chat drafts will be cleared. "
+            "Stored conversations, messages, artifacts and unsent chat drafts will be cleared. "
             "Tasks, mail, notes and saved facts stay.",
             self.window,
         )
