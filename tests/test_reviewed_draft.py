@@ -17,6 +17,30 @@ from snugger.tools.base import ToolContext
 
 
 class ReviewedDraftTests(unittest.TestCase):
+    def test_stop_during_review_preserves_the_finished_draft(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, closing(Store(Path(tmp) / "test.db")) as store:
+            config = Config(config_dir=Path(tmp) / "config")
+            assistant = Assistant(config, store, build_registry(), SafetyGate(config, store))
+            context = ToolContext(config=config, store=store)
+            conversation_id = store.active_conversation_id()
+
+            save_checkpoint = store.checkpoint_reviewed_draft
+
+            def stop_after_draft(draft_id: int, steps: list[dict[str, str]]) -> bool:
+                saved = save_checkpoint(draft_id, steps)
+                if len(steps) == 2:
+                    context.stop_event.set()
+                return saved
+
+            with patch.object(assistant.llm, "generate", side_effect=[
+                LLMResult(text="Plan the worksheet"),
+                LLMResult(text="Draft the worksheet"),
+            ]) as model, patch.object(store, "checkpoint_reviewed_draft", side_effect=stop_after_draft):
+                reply = assistant.respond(f"{DRAFT_PREFIX} Make a worksheet.", context)
+            self.assertTrue(reply.startswith("Stopped."))
+            self.assertEqual(model.call_count, 2)
+            self.assertEqual(len(store.get_reviewed_draft(conversation_id)["steps"]), 2)
+
     def test_completed_stage_survives_reopen_and_fallback_respects_routing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
