@@ -5,15 +5,19 @@ Rules, in order:
   * Some actions need a visible yes from the person at the keyboard.
   * File reads stay inside the usual user folders. Writes stay in Snugger's
     own folders or Documents/Snugger.
-  * Every tool call is written to the activity log.
+  * Every tool call and every outcome is written to the activity log.
+
+Security is enforced here and in the tool registry. Model instructions can
+explain the rules but can never grant permission.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from enum import IntEnum
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Callable
 
 from .config import Config
@@ -57,7 +61,6 @@ BLOCKED_PARTS = {
     ".azure",
     ".gnupg",
     ".config",
-    "appdata",
     "login data",
     "cookies",
     "web data",
@@ -81,7 +84,33 @@ BLOCKED_FILES = {
     "cookies.sqlite",
 }
 
-SENSITIVE_ARG = re.compile(r"(pass(word)?|secret|token|api[_-]?key|auth)", re.I)
+# Argument names that must never be shown in a confirmation or written to the
+# activity log. Content names such as "body" are intentionally not listed: the
+# person has to see the full message before allowing a send.
+SENSITIVE_ARG = re.compile(
+    r"(pass(word|phrase)?|secret|token|api[_-]?key|auth(?:orization)?|"
+    r"credential|cookie|private[_-]?key|client[_-]?secret)",
+    re.I,
+)
+
+_INLINE_SECRETS = [
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(
+        r"(?i)([?&](?:api[_-]?key|key|token|access[_-]?token|password|secret)=)"
+        r"[^&\s]+"
+    ),
+    re.compile(
+        r"(?i)([\"'](?:api[_-]?key|access[_-]?token|password|secret)[\"']\s*:\s*)"
+        r"[\"'][^\"']+[\"']"
+    ),
+    re.compile(r"(?i)(x-api-key\s*:\s*)[^\s,;]+"),
+]
+
+_CONTENT_KEYS = {"body", "message", "content", "text", "notes", "query"}
 
 
 def _within(path: Path, roots: list[Path]) -> bool:
@@ -94,7 +123,7 @@ def _within(path: Path, roots: list[Path]) -> bool:
     return False
 
 
-def _check_parts(path: Path) -> None:
+def _check_parts(path: PurePath) -> None:
     lowered = [part.lower() for part in path.parts]
     for part in lowered:
         if part in BLOCKED_PARTS:
@@ -145,16 +174,72 @@ def resolve_write_path(raw: str | Path) -> Path:
     return path
 
 
-def redact_args(args: dict[str, Any]) -> dict[str, Any]:
-    clean: dict[str, Any] = {}
-    for key, value in (args or {}).items():
-        if SENSITIVE_ARG.search(str(key)):
-            clean[key] = "••••"
-        elif isinstance(value, str) and len(value) > 240:
-            clean[key] = value[:240] + "…"
-        else:
-            clean[key] = value
-    return clean
+def redact_text(text: str) -> str:
+    """Remove key-shaped strings from free text before it is shown or logged."""
+    cleaned = str(text)
+    for pattern in _INLINE_SECRETS:
+        cleaned = pattern.sub("••••", cleaned)
+    return cleaned
+
+
+def _clean_value(key: str, value: Any, max_length: int | None) -> Any:
+    if SENSITIVE_ARG.search(str(key)):
+        return "••••"
+    if isinstance(value, dict):
+        return {
+            str(child_key): _clean_value(str(child_key), child, max_length)
+            for child_key, child in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_clean_value(str(key), item, max_length) for item in value]
+    if isinstance(value, str):
+        cleaned = redact_text(value)
+        if max_length is not None and len(cleaned) > max_length:
+            return cleaned[:max_length] + "…"
+        return cleaned
+    return value
+
+
+def redact_args(
+    args: dict[str, Any], max_length: int | None = 240
+) -> dict[str, Any]:
+    """Return a log-safe copy of tool arguments.
+
+    Secret-named values are replaced entirely. Key-shaped strings embedded in
+    ordinary values are masked. ``max_length=None`` keeps full content for the
+    confirmation dialog.
+    """
+    if not isinstance(args, dict):
+        return {"value": redact_text(str(args))}
+    return {
+        str(key): _clean_value(str(key), value, max_length)
+        for key, value in args.items()
+    }
+
+
+def summarize_args(args: dict[str, Any], total: int = 1100) -> str:
+    """Compact, redacted arguments for the activity log."""
+    clean = redact_args(args, max_length=240)
+    for key, value in list(clean.items()):
+        if isinstance(value, str) and key.lower() in _CONTENT_KEYS and len(value) > 140:
+            original = (args or {}).get(key, value)
+            clean[key] = f"{value[:140]}… ({len(str(original))} chars)"
+    try:
+        detail = json.dumps(clean, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        detail = repr(clean)
+    if len(detail) > total:
+        detail = detail[:total] + "…"
+    return detail
+
+
+def _format_confirmation_value(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+        except (TypeError, ValueError):
+            return str(value)
+    return str(value)
 
 
 @dataclass
@@ -212,7 +297,10 @@ class SafetyGate:
             title = f"Allow Snugger to {action}?"
             detail = self._detail(spec, args)
             if strict and risk != Risk.ASK:
-                detail += "\n\nStrict confirmations are on: you will see this before every tool action."
+                detail += (
+                    "\n\nStrict confirmations are on: you see this before every "
+                    "tool action, including reads."
+                )
             try:
                 allowed = bool(self.confirmer(title, detail))
             except Exception as exc:
@@ -222,31 +310,75 @@ class SafetyGate:
                 reason = "You declined the action."
                 self._audit(name, args, "denied", reason)
                 return Decision(False, reason)
+            self._audit(name, args, "confirmed")
 
-        self._audit(name, args, "allowed")
         return Decision(True)
 
     def _detail(self, spec: Any, args: dict[str, Any]) -> str:
-        lines = [getattr(spec, "description", "")]
-        clean = redact_args(args)
+        """Build the full, human-readable action the model proposed."""
+        description = str(getattr(spec, "description", "") or "").strip()
+        custom = getattr(spec, "confirm_detail", None)
+        if callable(custom):
+            try:
+                body = str(custom(args))
+            except Exception as exc:
+                log.warning("Could not format confirmation: %s", exc)
+                body = ""
+            if body:
+                lines = [description, "", redact_text(body)]
+                lines.append("")
+                lines.append(
+                    "This exact action is enforced by Snugger and will be recorded "
+                    "in the activity log."
+                )
+                return "\n".join(lines).strip()
+
+        lines = [description] if description else []
+        clean = redact_args(args, max_length=None)
         if clean:
             lines.append("")
             for key, value in clean.items():
-                text = str(value)
-                if len(text) > 300:
-                    text = text[:300] + "…"
-                lines.append(f"{key}: {text}")
-        lines.append("")
-        lines.append("This will be recorded in the activity log.")
+                lines.append(f"{key.replace('_', ' ').capitalize()}:")
+                lines.append(_format_confirmation_value(value))
+                lines.append("")
+        lines.append(
+            "This will be recorded in the activity log. Nothing runs until you "
+            "choose Allow."
+        )
         return "\n".join(lines).strip()
 
-    def _audit(self, name: str, args: dict[str, Any], result: str, reason: str = "") -> None:
-        detail = f"{name} {redact_args(args)}"
+    def record_outcome(
+        self,
+        spec: Any,
+        args: dict[str, Any],
+        status: str,
+        message: str = "",
+    ) -> None:
+        """Log the actual result after a tool call, separate from permission."""
+        name = getattr(spec, "name", "unknown_tool")
+        detail = f"{name} {summarize_args(args)}"
+        reason = re.sub(r"\s+", " ", redact_text(message or "")).strip()
         if reason:
-            detail += f" — {reason}"
+            detail += f" — {reason[:240]}"
+        self._audit(name, args, status, reason, include_args=False, detail=detail)
+
+    def _audit(
+        self,
+        name: str,
+        args: dict[str, Any],
+        result: str,
+        reason: str = "",
+        *,
+        include_args: bool = True,
+        detail: str | None = None,
+    ) -> None:
+        if detail is None:
+            detail = name
+            if include_args:
+                detail += f" {summarize_args(args)}"
+            if reason:
+                detail += f" — {redact_text(reason)}"
         try:
-            self.store.log_activity(
-                "tool", detail[:1200], "blocked" if result == "blocked" else result
-            )
+            self.store.log_activity("tool", detail[:1200], result)
         except Exception:
             log.debug("Could not write activity log", exc_info=True)

@@ -27,7 +27,7 @@ your Python environment are authoritative for versions and license texts.
 | pycaw | MIT | Windows volume control. |
 | comtypes | MIT | Windows COM helpers. |
 | Pillow | MIT-CMU | Image thumbnails. |
-| PyPDF2 | BSD-3-Clause | Reading PDF text. |
+| pypdf | BSD-3-Clause | Reading PDF text. |
 | python-dateutil | BSD-3-Clause | Date parsing. |
 | python-docx | MIT | Reading Word documents. |
 | openpyxl | MIT | Reading Excel workbooks. |

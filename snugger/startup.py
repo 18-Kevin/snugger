@@ -1,13 +1,18 @@
-"""Desktop shortcut and Windows autostart, both undoable."""
+"""Desktop shortcut and Windows autostart, both undoable.
+
+Source runs start ``pythonw app.py``. An installed build starts the executable
+directly, so the shortcut and the Run entry keep working without Python.
+"""
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 from .knownfolders import desktop
 from .logging_setup import get_logger
-from .paths import ICON_PATH, PROFILE, PROJECT_ROOT
+from .paths import ICON_PATH, IS_FROZEN, PORTABLE_ROOT_ENV, PROFILE, PROJECT_ROOT
 
 log = get_logger("snugger.startup")
 
@@ -25,9 +30,39 @@ def _pythonw() -> Path:
     return executable
 
 
+def launch_command(
+    profile: str = PROFILE,
+    *,
+    frozen: bool = IS_FROZEN,
+    executable: Path | None = None,
+    project_root: Path = PROJECT_ROOT,
+    portable: bool | None = None,
+) -> tuple[str, str, str]:
+    """Return ``(target, arguments, working directory)`` for a launch.
+
+    Kept free of registry/Qt calls so the installer and tests can verify the
+    command on a machine that never runs it.
+    """
+    profile = profile or "main"
+    if portable is None:
+        portable = bool(os.environ.get(PORTABLE_ROOT_ENV))
+    arguments: list[str] = []
+    if not frozen:
+        arguments.append(f'"{project_root / "app.py"}"')
+    if portable:
+        arguments.append("--portable")
+    if profile != "main":
+        arguments.append(f"--profile {profile}")
+    if frozen:
+        target = Path(executable) if executable else Path(sys.executable)
+        return str(target), " ".join(arguments), str(target.parent)
+    target = Path(executable) if executable else _pythonw()
+    return str(target), " ".join(arguments), str(project_root)
+
+
 def app_command() -> str:
-    profile = "" if PROFILE == "main" else f" --profile {PROFILE}"
-    return f'"{_pythonw()}" "{PROJECT_ROOT / "app.py"}"{profile}'
+    target, arguments, _ = launch_command()
+    return f'"{target}" {arguments}'.rstrip()
 
 
 def is_autostart_enabled() -> bool:
@@ -77,13 +112,13 @@ def create_desktop_shortcut() -> tuple[bool, str]:
     except ImportError:
         return False, "pywin32 is not installed, so the shortcut was not created."
     target = desktop_shortcut_path()
+    executable, arguments, working_directory = launch_command()
     try:
         shell = win32com.client.Dispatch("WScript.Shell")
         shortcut = shell.CreateShortCut(str(target))
-        profile = "" if PROFILE == "main" else f" --profile {PROFILE}"
-        shortcut.TargetPath = str(_pythonw())
-        shortcut.Arguments = f'"{PROJECT_ROOT / "app.py"}"{profile}'
-        shortcut.WorkingDirectory = str(PROJECT_ROOT)
+        shortcut.TargetPath = executable
+        shortcut.Arguments = arguments
+        shortcut.WorkingDirectory = working_directory
         shortcut.Description = (
             "Snugger, a quiet desktop assistant"
             if PROFILE == "main"

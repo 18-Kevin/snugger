@@ -179,7 +179,9 @@ class SearchPalette(QDialog):
         top.addWidget(glyph)
         self.input = SearchInput()
         self.input.setObjectName("SearchBox")
-        self.input.setPlaceholderText("Search tasks, files, mail, pages and actions…")
+        self.input.setPlaceholderText(
+            "Search pages, conversations, notes, tasks, mail, files, documents and actions…"
+        )
         self.input.setStyleSheet(
             f"QLineEdit#SearchBox {{ border: none; background: transparent; "
             f"color: {PALETTE['ink']}; font-size: 19px; padding: 6px 2px; }}"
@@ -292,6 +294,9 @@ class SearchPalette(QDialog):
         if hit.action == "action":
             self._action(hit.payload)
             return
+        if hit.action == "conversation":
+            window.open_conversation(int(hit.payload))
+            return
         if hit.action == "task":
             window.show_page("tasks")
             window.pages["tasks"].open_task(int(hit.payload))
@@ -302,6 +307,7 @@ class SearchPalette(QDialog):
             return
         if hit.action == "event":
             window.show_page("calendar")
+            window.pages["calendar"].open_event(int(hit.payload))
             return
         if hit.action == "note":
             note = window.store.get_note(int(hit.payload))
@@ -310,6 +316,14 @@ class SearchPalette(QDialog):
             return
         if hit.action == "file":
             self._open_file(Path(hit.payload))
+            return
+        if hit.action == "document":
+            try:
+                document_id, page = hit.payload.split(":", 1)
+            except ValueError:
+                return
+            window.show_page("files")
+            window.pages["files"].open_document(int(document_id), int(page or 0))
             return
         if hit.action == "ask":
             window.send_to_chat(hit.payload)
@@ -346,6 +360,12 @@ class SearchPalette(QDialog):
         elif action == "share_file":
             window.show_page("files")
             QTimer.singleShot(0, window.pages["files"].open_share_picker)
+        elif action == "index_document":
+            window.show_page("files")
+            QTimer.singleShot(0, window.pages["files"].open_index_picker)
+        elif action == "organise_file":
+            window.show_page("files")
+            QTimer.singleShot(0, window.pages["files"].open_organise_picker)
         elif action == "providers":
             window.show_page("settings")
             QTimer.singleShot(0, window.pages["settings"].focus_providers)

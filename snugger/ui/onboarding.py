@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..llm import PROVIDER_LABELS, SECRET_NAMES
-from ..voice.tts import VOICE_CHOICES
+from ..network import effective_mode
+from ..voice.tts import VOICE_CHOICES, voice_options
 from . import icons
 from .pages.settings import KEY_HINTS, STYLE_NOTES, VOICE_NOTES
 from .theme import PALETTE, display_font, kicker_font
@@ -179,10 +180,52 @@ class Onboarding(QDialog):
         page, layout = self._page(
             "Step one",
             "Good to meet you.",
-            "Snugger lives on this laptop: it can see your tasks, open apps, read mail "
-            "when you connect it, and keep the small things from slipping. It asks "
-            "before anything that changes the laptop or sends something.",
+            "Snugger lives on this laptop: it keeps tasks and calendar entries, "
+            "reads mail when you connect it, searches your files, and answers in "
+            "your own words. It asks before anything that changes the laptop or "
+            "sends something.",
         )
+        new = QFrame()
+        new.setObjectName("FlatCard")
+        new_layout = QVBoxLayout(new)
+        new_layout.setContentsMargins(12, 10, 12, 10)
+        new_layout.setSpacing(4)
+        label = QLabel("NEW IN 1.1")
+        label.setObjectName("SectionLabel")
+        label.setFont(kicker_font())
+        new_layout.addWidget(label)
+        for icon_name, text in (
+            (
+                "sparkle",
+                "Replies render Markdown, highlight code and carry a copy button.",
+            ),
+            (
+                "paperclip",
+                "Attach a PDF, Word file, spreadsheet or image to a question.",
+            ),
+            (
+                "mic",
+                "Local voice, live transcription and a floating assistant.",
+            ),
+            (
+                "search",
+                "One search box for pages, tasks, mail, notes and files.",
+            ),
+        ):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 1, 0, 1)
+            row.setSpacing(8)
+            badge = QLabel()
+            badge.setPixmap(icons.pixmap(icon_name, PALETTE["accent_dark"], 15))
+            badge.setFixedWidth(18)
+            row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+            detail = QLabel(text)
+            detail.setObjectName("Muted")
+            detail.setWordWrap(True)
+            row.addWidget(detail, 1)
+            new_layout.addLayout(row)
+        layout.addWidget(new)
+
         layout.addWidget(self._field_label("What should Snugger call you?"))
         self.name = QLineEdit()
         self.name.setPlaceholderText("Your first name")
@@ -204,10 +247,17 @@ class Onboarding(QDialog):
             "standard build uses the built-in Windows voice; Piper is an optional "
             "owner-only extra.",
         )
-        layout.addWidget(self._field_label("Character"))
+        options, using_piper = voice_options(VOICE_NOTES)
+        self._using_piper = using_piper
+        layout.addWidget(
+            self._field_label("Character" if using_piper else "Windows voice")
+        )
         self.voice = QComboBox()
-        current = str(self.window.config.get("voice", VOICE_CHOICES["Alba"]))
-        for voice_id, note in VOICE_NOTES.items():
+        if using_piper:
+            current = str(self.window.config.get("voice", VOICE_CHOICES["Alba"]))
+        else:
+            current = str(self.window.config.get("sapi_voice", ""))
+        for voice_id, note in options:
             self.voice.addItem(note, voice_id)
         index = self.voice.findData(current)
         self.voice.setCurrentIndex(index if index >= 0 else 0)
@@ -248,9 +298,11 @@ class Onboarding(QDialog):
         page, layout = self._page(
             "Step three",
             "Connect the mind.",
-            "Choose one provider now, or add several later in Settings. The key is "
-            "sealed with Windows DPAPI for this account and never appears in the repo, "
-            "database or logs. You can skip this step and add a provider later.",
+            "Choose one provider now, or add several later in Settings. Answers "
+            "stream in with Markdown and highlighted code, and you can attach a "
+            "local document to a question. The key is sealed with Windows DPAPI for "
+            "this account and never appears in the repo, database or logs. You can "
+            "skip this step and add a provider later.",
         )
         layout.addWidget(self._field_label("Provider"))
         self.provider = QComboBox()
@@ -299,6 +351,11 @@ class Onboarding(QDialog):
                 "Keys and passwords are encrypted with Windows DPAPI. The plaintext is never written to disk.",
             ),
             (
+                "mic",
+                "Voice stays local",
+                "Speech recognition runs on this laptop. Only the text you choose to send reaches an AI provider.",
+            ),
+            (
                 "mail",
                 "Mail is read-only",
                 "Snugger opens the mailbox read-only and uses BODY.PEEK. Reading here does not mark anything read on the server.",
@@ -339,8 +396,9 @@ class Onboarding(QDialog):
         self.cloud = self._toggle(
             "Allow cloud AI providers",
             "When on, the text you send can go to Gemini, OpenAI, Claude or "
-            "OpenRouter. When off, Snugger only talks to a local model.",
-            bool(self.window.config.get("cloud_enabled", True)),
+            "OpenRouter. When off, Snugger enters Private mode and only talks to "
+            "a model running on this PC.",
+            effective_mode(self.window.config) == "cloud",
         )
         layout.addWidget(self.cloud)
 
@@ -400,9 +458,12 @@ class Onboarding(QDialog):
     def _preview(self) -> None:
         voice_id = str(self.voice.currentData())
         style = str(self.style.currentData())
-        self.window.config.update(
-            {"voice": voice_id, "voice_style": style, "voice_rate": 1.0}
-        )
+        values: dict[str, object] = {"voice_style": style, "voice_rate": 1.0}
+        if getattr(self, "_using_piper", True):
+            values["voice"] = voice_id
+        else:
+            values["sapi_voice"] = voice_id
+        self.window.config.update(values)
         self.window.speaker.say(
             "Hello. I'm Snugger. I'll keep the small things in order and ask before "
             "anything that matters."
@@ -435,25 +496,28 @@ class Onboarding(QDialog):
             self.window.config.set_secret(SECRET_NAMES[provider], key)
             self.window.assistant.llm.reset()
         voice_id = str(self.voice.currentData())
-        self.window.config.update(
-            {
-                "user_name": self.name.text().strip(),
-                "city": self.city.text().strip(),
-                "voice": voice_id,
-                "voice_label": self.voice.currentText().split("·")[0].strip(),
-                "voice_style": str(self.style.currentData()),
-                "voice_rate": 1.0,
-                "wake_enabled": self._switch_of(self.wake).isChecked(),
-                "speak_replies": self._switch_of(self.speak).isChecked(),
-                "cloud_enabled": self._switch_of(self.cloud).isChecked(),
-                "confirm_actions": (
-                    "all"
-                    if self._switch_of(self.strict).isChecked()
-                    else "sensitive"
-                ),
-                "onboarding_done": True,
-            }
-        )
+        cloud_on = self._switch_of(self.cloud).isChecked()
+        values: dict[str, object] = {
+            "user_name": self.name.text().strip(),
+            "city": self.city.text().strip(),
+            "voice_style": str(self.style.currentData()),
+            "voice_rate": 1.0,
+            "wake_enabled": self._switch_of(self.wake).isChecked(),
+            "speak_replies": self._switch_of(self.speak).isChecked(),
+            "cloud_enabled": cloud_on,
+            "network_mode": "cloud" if cloud_on else "private",
+            "confirm_actions": (
+                "all" if self._switch_of(self.strict).isChecked() else "sensitive"
+            ),
+            "onboarding_done": True,
+        }
+        if getattr(self, "_using_piper", True):
+            values["voice"] = voice_id
+            values["voice_label"] = str(self.voice.currentText())
+        else:
+            values["sapi_voice"] = voice_id
+            values["voice_label"] = str(self.voice.currentText())
+        self.window.config.update(values)
         self.window.set_autostart(self._switch_of(self.autostart).isChecked())
         self.accept()
 

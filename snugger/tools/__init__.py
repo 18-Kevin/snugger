@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 from . import apps, calendar, files, mail, memory, phone, system, tasks, web
-from .base import ToolContext, ToolRegistry, ToolSpec, tool
+from .base import (
+    ToolContext,
+    ToolError,
+    ToolExecution,
+    ToolRegistry,
+    ToolSpec,
+    tool,
+)
+from .validation import ToolArgumentsError, validate_arguments
 
 _MODULES = (system, apps, files, web, tasks, calendar, memory, mail, phone)
 
@@ -16,9 +24,13 @@ def build_registry() -> ToolRegistry:
 
 
 __all__ = [
+    "ToolArgumentsError",
     "ToolContext",
+    "ToolError",
+    "ToolExecution",
     "ToolRegistry",
     "ToolSpec",
     "build_registry",
     "tool",
+    "validate_arguments",
 ]

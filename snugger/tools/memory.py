@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from ..safety import Risk
-from .base import ToolContext, tool
+from .base import ToolContext, ToolError, tool
+
+
+def _memory_writes_allowed(ctx: ToolContext) -> None:
+    if not getattr(ctx, "allow_memory_write", True):
+        raise ToolError(
+            "Memory is off for this conversation, so nothing was saved or deleted."
+        )
 
 
 @tool(
@@ -19,12 +26,14 @@ from .base import ToolContext, tool
         "required": ["key", "value"],
     },
     category="memory",
+    repeatable=False,
 )
 def remember(args: dict, ctx: ToolContext) -> str:
     key = str(args.get("key", "")).strip()
     value = str(args.get("value", "")).strip()
     if not key or not value:
         return "I need both a label and the fact to remember."
+    _memory_writes_allowed(ctx)
     ctx.store.remember(key, value)
     ctx.refresh("memory")
     return f"Remembered: {key} — {value}."
@@ -59,11 +68,13 @@ def recall(args: dict, ctx: ToolContext) -> str:
     risk=Risk.ASK,
     category="memory",
     action_label="forget a saved fact",
+    repeatable=False,
 )
 def forget(args: dict, ctx: ToolContext) -> str:
     key = str(args.get("key", "")).strip()
     if not key:
         return "Which fact should I forget?"
+    _memory_writes_allowed(ctx)
     if ctx.store.forget(key):
         ctx.refresh("memory")
         return f"Forgot {key}."

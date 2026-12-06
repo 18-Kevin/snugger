@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import os
-import threading
+import subprocess
+import sys
 import time
 import unittest
 import uuid
@@ -26,24 +27,25 @@ class SingleInstanceTests(unittest.TestCase):
         seen: list[bool] = []
         first.show_requested.connect(lambda: seen.append(True))
 
-        second = SingleInstance(key)
-        result: list[bool] = []
-        worker = threading.Thread(
-            target=lambda: result.append(second.notify_existing(1_000)),
-            daemon=True,
+        client = (
+            "import sys; from PySide6.QtCore import QCoreApplication; "
+            "from snugger.single_instance import SingleInstance; "
+            "app = QCoreApplication([]); "
+            "raise SystemExit(0 if SingleInstance(sys.argv[1]).notify_existing(3000) else 1)"
         )
-        worker.start()
-
-        deadline = time.monotonic() + 4
-        while not seen and time.monotonic() < deadline:
-            self.app.processEvents()
-            time.sleep(0.01)
-        worker.join(3)
-
-        self.assertTrue(seen)
-        self.assertTrue(result and result[0])
-        second.close()
-        first.close()
+        worker = subprocess.Popen([sys.executable, "-c", client, key])
+        try:
+            deadline = time.monotonic() + 8
+            while worker.poll() is None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.assertEqual(worker.poll(), 0)
+            self.assertTrue(seen)
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+            worker.wait()
+            first.close()
 
     def test_nobody_listening_is_reported(self) -> None:
         instance = SingleInstance(f"snugger-test-{uuid.uuid4().hex}")

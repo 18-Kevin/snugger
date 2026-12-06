@@ -196,6 +196,7 @@ def lock_screen(args: dict, ctx: ToolContext) -> str:
     risk=Risk.ASK,
     category="system",
     action_label="change the power state of the laptop",
+    repeatable=False,
 )
 def power_action(args: dict, ctx: ToolContext) -> str:
     action = str(args.get("action", "")).lower()
@@ -222,7 +223,9 @@ def power_action(args: dict, ctx: ToolContext) -> str:
     "take_screenshot",
     "Take a screenshot of all monitors and save it in Pictures\\Snugger.",
     {"type": "object", "properties": {}, "required": []},
+    risk=Risk.ASK,
     category="system",
+    action_label="take a screenshot of the screen",
 )
 def take_screenshot(args: dict, ctx: ToolContext) -> str:
     from PIL import ImageGrab

@@ -66,17 +66,28 @@ class SearchTests(unittest.TestCase):
         self.assertIn("Task", categories)
         self.assertIn("Calendar", categories)
         self.assertIn("Note", categories)
+        self.assertIn("Conversation", categories)
         self.assertIn("Web", categories)
         self.assertNotIn("Page", categories)
 
         page_hits = self.engine.search("settings", 20)
         self.assertTrue(any(hit.action == "page" and hit.payload == "settings" for hit in page_hits))
 
+    def test_conversations_are_searchable_and_openable_from_search(self) -> None:
+        self.store.create_conversation("Garden planning")
+        self.store.add_message("user", "We need soil and tomato seeds")
+        conversation_id = self.store.active_conversation_id()
+        hits = self.engine.search("tomato seeds", 20)
+        match = next(hit for hit in hits if hit.category == "Conversation")
+        self.assertEqual(match.action, "conversation")
+        self.assertEqual(int(match.payload), conversation_id)
+        self.assertIn("soil", match.subtitle)
+
     def test_file_hits_use_the_cached_scan(self) -> None:
         from snugger.media import MediaItem
 
         item = MediaItem(
-            path=Path(r"C:\Users\someone\Pictures\beach day.jpg"),
+            path=Path(self._tmp.name) / "beach day.jpg",
             kind="photo",
             size=2048,
             modified=1_800_000_000,

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from snugger.config import Config
-from snugger.safety import SafetyGate
+from snugger.safety import Risk, SafetyGate
 from snugger.store import Store
 from snugger.tools import ToolContext, build_registry
 
@@ -55,6 +55,14 @@ class ToolTests(unittest.TestCase):
     def test_unknown_tool(self) -> None:
         result = self.registry.execute("does_not_exist", {}, self.context, self.gate)
         self.assertIn("no tool", result.lower())
+
+    def test_screenshot_asks_and_can_be_taken_again(self) -> None:
+        # Screen contents are sensitive, so every capture asks. It must not be
+        # blocked as a duplicate: two screenshots in a row are legitimate.
+        spec = self.registry.get("take_screenshot")
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.risk, Risk.ASK)
+        self.assertTrue(spec.repeatable)
 
 
 if __name__ == "__main__":

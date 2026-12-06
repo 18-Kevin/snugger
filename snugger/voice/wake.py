@@ -19,7 +19,7 @@ import sounddevice as sd
 
 from ..config import Config
 from ..logging_setup import get_logger
-from .audio import resolve_device
+from .audio import prepare_audio, resolve_device, rms, sensitivity_factor
 from .stt import Transcriber
 from .tts import Speaker
 
@@ -49,7 +49,11 @@ def is_wake_phrase(text: str) -> bool:
         if index == 0 or tokens[index - 1] in HEY_WORDS:
             return True
     for index, token in enumerate(tokens):
-        if token.startswith("snug") or _similar(token) >= 0.78:
+        if (
+            token == TARGET
+            or (token.startswith("snug") and len(token) >= 5)
+            or _similar(token) >= 0.82
+        ):
             if index == 0 or tokens[index - 1] in HEY_WORDS:
                 return True
     return difflib.SequenceMatcher(None, clean, "hey snugger").ratio() >= 0.84
@@ -65,6 +69,8 @@ class VoiceService:
         on_transcript: Callable[[str], None] | None = None,
         on_error: Callable[[str], None] | None = None,
         on_status: Callable[[str], None] | None = None,
+        on_partial: Callable[[str], None] | None = None,
+        on_level: Callable[[float], None] | None = None,
     ) -> None:
         self.config = config
         self.speaker = speaker
@@ -73,8 +79,14 @@ class VoiceService:
         self.on_transcript = on_transcript or (lambda _text: None)
         self.on_error = on_error or (lambda _text: None)
         self.on_status = on_status or (lambda _text: None)
+        self.on_partial = on_partial or (lambda _text: None)
+        self.on_level = on_level or (lambda _level: None)
 
         self._enabled = bool(config.get("wake_enabled", True))
+        self._sensitivity = sensitivity_factor(config.get("wake_sensitivity", "balanced"))
+        self._noise_suppression = bool(config.get("noise_suppression", True))
+        self._live_transcription = bool(config.get("live_transcription", True))
+        self._last_error = ""
         command_model = str(config.get("stt_model", "base.en"))
         wake_model = str(config.get("wake_model", "base.en"))
         self._command_stt = Transcriber(config, command_model, on_status)
@@ -85,6 +97,7 @@ class VoiceService:
         )
         self._manual = threading.Event()
         self._stop = threading.Event()
+        self._reopen = threading.Event()
         self._thread: threading.Thread | None = None
         self._stream: sd.InputStream | None = None
         self._samplerate = 16000
@@ -93,6 +106,7 @@ class VoiceService:
         self._was_speaking = False
         self._error_sent = False
         self._failures = 0
+        self._clock = time.monotonic
 
     # ------------------------------------------------------------------ public
 
@@ -114,10 +128,33 @@ class VoiceService:
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = bool(enabled)
         if not enabled:
+            self._manual.clear()
             self._close()
             self.on_state("off")
         else:
             self.on_state("idle")
+
+    def apply_settings(self) -> None:
+        """Re-read sensitivity, noise and device choices without a restart."""
+        self._enabled = bool(self.config.get("wake_enabled", True))
+        self._sensitivity = sensitivity_factor(
+            self.config.get("wake_sensitivity", "balanced")
+        )
+        self._noise_suppression = bool(self.config.get("noise_suppression", True))
+        self._live_transcription = bool(self.config.get("live_transcription", True))
+        # The listener thread closes and reopens the stream itself, so saving
+        # settings can never pull the microphone out from under an active read.
+        self._reopen.set()
+        self._last_error = ""
+        self.on_state("idle" if self._enabled else "off")
+
+    @property
+    def last_error(self) -> str:
+        return self._last_error
+
+    @property
+    def sensitivity(self) -> float:
+        return self._sensitivity
 
     def request_listen(self) -> None:
         self._manual.set()
@@ -143,6 +180,10 @@ class VoiceService:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            if self._reopen.is_set():
+                self._reopen.clear()
+                self._close()
+                continue
             if not self._enabled and not self._manual.is_set():
                 self._close()
                 self.on_state("off")
@@ -152,14 +193,17 @@ class VoiceService:
             if self._stream is None:
                 try:
                     self._open()
-                    self._threshold = self._calibrate()
+                    self._threshold = self._calibrate() * self._sensitivity
                     self._error_sent = False
                     self._failures = 0
+                    self._last_error = ""
                     self.on_state("idle" if self._enabled else "listening")
                 except Exception as exc:
+                    self._last_error = str(exc)
                     if not self._error_sent:
                         self.on_error(f"Microphone unavailable: {exc}")
                         self._error_sent = True
+                    self.on_state("error")
                     self._stop.wait(4)
                     continue
 
@@ -180,7 +224,9 @@ class VoiceService:
                         max_seconds=16.0,
                         silence_seconds=1.15,
                         threshold=self._threshold * 0.75,
+                        live=True,
                     )
+                    self.on_partial("")
                     if audio is not None:
                         text = self._command_stt.transcribe(audio, vad_filter=True)
                         if text:
@@ -208,13 +254,16 @@ class VoiceService:
                     continue
 
                 self.on_wake()
+                self.on_partial("")
                 self.on_state("listening")
                 command_audio = self._capture(
                     start_timeout=7.0,
                     max_seconds=16.0,
                     silence_seconds=1.15,
                     threshold=self._threshold * 0.75,
+                    live=True,
                 )
+                self.on_partial("")
                 if command_audio is not None:
                     command = self._command_stt.transcribe(command_audio, vad_filter=True)
                     if command:
@@ -287,21 +336,38 @@ class VoiceService:
         max_seconds: float,
         silence_seconds: float,
         threshold: float,
+        live: bool = False,
     ) -> np.ndarray | None:
         frames: list[np.ndarray] = []
         pre_roll: deque[np.ndarray] = deque(maxlen=6)
-        started = time.monotonic()
+        started = self._clock()
         speech_at = 0.0
         speech = False
         silent_blocks = 0
         block_seconds = self._block / self._samplerate
+        partial_thread: threading.Thread | None = None
+        next_partial = 1.1
+        last_level_at = 0.0
+
+        def emit_partial(snapshot: np.ndarray) -> None:
+            try:
+                text = self._command_stt.transcribe(snapshot, vad_filter=True)
+                if text and not self._stop.is_set():
+                    self.on_partial(text)
+            except Exception:
+                log.debug("Live transcription failed", exc_info=True)
 
         while True:
             if self._stop.is_set():
+                if live:
+                    self.on_level(0.0)
                 return None
             block = self._read()
-            level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64))))
-            elapsed = time.monotonic() - started
+            level = rms(block)
+            elapsed = self._clock() - started
+            if live and elapsed - last_level_at >= 0.08:
+                self.on_level(min(1.0, level / max(0.025, threshold * 3.0)))
+                last_level_at = elapsed
 
             if not speech:
                 pre_roll.append(block)
@@ -311,6 +377,8 @@ class VoiceService:
                     frames.extend(pre_roll)
                     silent_blocks = 0
                 elif elapsed >= start_timeout:
+                    if live:
+                        self.on_level(0.0)
                     return None
             else:
                 frames.append(block)
@@ -318,6 +386,30 @@ class VoiceService:
                     silent_blocks += 1
                 else:
                     silent_blocks = 0
+
+                # A small local transcription appears while the person is still
+                # talking. It runs off the audio thread so the microphone keeps
+                # reading; the final pass always re-transcribes the full phrase.
+                if (
+                    live
+                    and self._live_transcription
+                    and elapsed - speech_at >= next_partial
+                    and len(frames) * block_seconds >= 0.9
+                ):
+                    next_partial = elapsed + 1.7
+                    if partial_thread is None or not partial_thread.is_alive():
+                        snapshot = prepare_audio(
+                            np.concatenate(frames),
+                            self._samplerate,
+                            denoise=self._noise_suppression,
+                        )
+                        partial_thread = threading.Thread(
+                            target=emit_partial,
+                            args=(snapshot,),
+                            daemon=True,
+                        )
+                        partial_thread.start()
+
                 if (
                     silent_blocks * block_seconds >= silence_seconds
                     and elapsed - speech_at > 0.4
@@ -326,20 +418,19 @@ class VoiceService:
                 if elapsed - speech_at >= max_seconds:
                     break
                 if self.speaker.speaking.is_set():
+                    if live:
+                        self.on_level(0.0)
                     return None
 
+        if live:
+            self.on_level(0.0)
+        if partial_thread is not None:
+            partial_thread.join(timeout=2.5)
         if not frames:
             return None
         audio = np.concatenate(frames).astype(np.float32)
-        if self._samplerate != 16000:
-            target = max(1, int(len(audio) * 16000 / self._samplerate))
-            source = np.arange(len(audio), dtype=np.float64)
-            audio = np.interp(
-                np.linspace(0, len(audio) - 1, target, dtype=np.float64),
-                source,
-                audio,
-            ).astype(np.float32)
-        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-        if peak > 0:
-            audio = audio / max(1.0, peak)
-        return audio
+        return prepare_audio(
+            audio,
+            self._samplerate,
+            denoise=self._noise_suppression,
+        )
