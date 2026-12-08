@@ -28,9 +28,17 @@ from PySide6.QtWidgets import (
 from ...calculator import calculate_request
 from ...documents import MAX_FILE_BYTES, SUPPORTED_SUFFIXES
 from ...knownfolders import documents
+from ...orchestrator import (
+    JOB_KIND,
+    MISSION_PREFIX,
+    RESUME_MISSION,
+    mission_goal,
+    mission_request,
+)
 from ...polynomial import plot_request
 from ...research import RESEARCH_PREFIX, report_content, research_query
 from ...reviewed_draft import DRAFT_PREFIX, RESUME_REQUEST, is_reviewed_draft
+from ...second_opinion import SECOND_OPINION_PREFIX, second_opinion_request
 from ...safety import SafetyError, resolve_read_path
 from ...timeparse import human_when, parse_event_request
 from ...tools.base import ToolContext
@@ -590,6 +598,8 @@ class ChatPage(QWidget):
             message = "Please review the attached file(s)."
         research = research_query(message)
         website = website_request(message)
+        mission = mission_request(message)
+        opinion = second_opinion_request(message)
         if self._attachments and research is not None:
             self.status_label.setText("Public research only sends the written topic. Remove its attachments to continue.")
             return
@@ -598,6 +608,12 @@ class ChatPage(QWidget):
             return
         if self._attachments and website:
             self.status_label.setText("Website projects use a written brief. Remove attachments to continue.")
+            return
+        if self._attachments and mission:
+            self.status_label.setText("Deep tasks use a written goal. Remove attachments to continue.")
+            return
+        if self._attachments and opinion is not None:
+            self.status_label.setText("Second opinions only send the written question. Remove attachments to continue.")
             return
         plot = plot_request(message) if not self._attachments else None
         if plot is not None:
@@ -609,7 +625,8 @@ class ChatPage(QWidget):
             return
         prompt = self._with_attachments(message)
         if (
-            research is None and not website and calculate_request(prompt) is None
+            research is None and not website and not mission and opinion is None
+            and calculate_request(prompt) is None
             and not self.window.assistant.llm.has_any_provider()
         ):
             self.window.open_provider_settings()
@@ -644,6 +661,15 @@ class ChatPage(QWidget):
         menu.addAction("Open artifacts", lambda: self.artifacts.open_panel()).setEnabled(not self._temporary)
         menu.addAction("New artifact…", lambda: self.artifacts.create()).setEnabled(not self._temporary)
         menu.addAction("Plan, draft, and review", self._start_reviewed_draft).setEnabled(not self._busy)
+        if self._temporary:
+            mission_action = menu.addAction("Deep task (multi-agent)")
+            mission_action.setEnabled(False)
+        else:
+            self._mission_menu(menu)
+        menu.addAction(
+            "Ask for a second opinion",
+            lambda: self._draft_prompt(f"{SECOND_OPINION_PREFIX} "),
+        ).setEnabled(not self._busy)
         if not self._temporary and self.window.store.get_reviewed_draft(self.conversation_id):
             menu.addAction(RESUME_REQUEST, lambda: self.send(RESUME_REQUEST)).setEnabled(not self._busy)
         if not self._temporary:
@@ -668,6 +694,65 @@ class ChatPage(QWidget):
             panels.addAction(label, lambda key=name: self.window.show_page(key))
         menu.exec(self.tools_button.mapToGlobal(self.tools_button.rect().bottomLeft()))
         menu.deleteLater()
+
+    def _mission_menu(self, menu: QMenu) -> None:
+        job = self.window.store.latest_job(self.conversation_id, JOB_KIND)
+        if job is None:
+            last = self.window.store.latest_job(
+                self.conversation_id, JOB_KIND, statuses=("complete",)
+            )
+            last_state = (last or {}).get("state") or {}
+            if last and last_state.get("plan"):
+                menu.addAction(
+                    "Last deep task plan",
+                    lambda: self._show_mission_plan(last),
+                )
+            last_report = int(last_state.get("artifact_id") or 0)
+            if last_report:
+                menu.addAction(
+                    "Open last deep task report",
+                    lambda: self.artifacts.open_panel(last_report),
+                )
+            menu.addAction(
+                "Deep task (multi-agent)", self._start_mission
+            ).setEnabled(not self._busy)
+            return
+        menu.addAction(RESUME_MISSION, lambda: self.send(RESUME_MISSION)).setEnabled(not self._busy)
+        state = job.get("state") or {}
+        if state.get("plan"):
+            menu.addAction(
+                "Deep task plan",
+                lambda: self._show_mission_plan(job),
+            )
+        report_id = int(state.get("artifact_id") or 0)
+        if report_id:
+            menu.addAction(
+                "Open deep task report",
+                lambda: self.artifacts.open_panel(report_id),
+            )
+
+    def _start_mission(self) -> None:
+        draft = self.input.toPlainText().strip()
+        if mission_goal(draft) is None:
+            self.input.setPlainText(f"{MISSION_PREFIX} {draft}")
+            self.input.moveCursor(QTextCursor.MoveOperation.End)
+        self.status_label.setText(
+            "Deep tasks coordinate several agents and may use different connected models."
+        )
+        self.focus_input()
+
+    def _show_mission_plan(self, job: dict) -> None:
+        state = job.get("state") or {}
+        plan = state.get("plan") or {}
+        lines = [f"Goal: {job.get('goal', '')}", "", f"Summary: {plan.get('summary', '')}", ""]
+        for task in plan.get("tasks") or []:
+            deps = ", ".join(str(dep) for dep in task.get("depends_on") or []) or "none"
+            result = (state.get("results") or {}).get(str(task.get("id"))) or {}
+            lines.append(
+                f"{task.get('id')}. {task.get('title')} · {task.get('agent')} · "
+                f"{result.get('status', 'pending')} · depends on {deps}"
+            )
+        self.artifacts.create("Deep task plan", "txt", "\n".join(lines))
 
     def _website_menu(self, menu: QMenu) -> None:
         project = self.window.store.get_website_build(self.conversation_id)
@@ -1105,9 +1190,32 @@ class ChatPage(QWidget):
             again.clicked.connect(self._regenerate_answer)
             layout.addWidget(more)
             layout.addWidget(again)
+            if len(self.window.assistant.llm.providers()) >= 2:
+                opinion = PillButton("Second opinion", "sparkle", "ghost")
+                opinion.clicked.connect(self._ask_second_opinion)
+                layout.addWidget(opinion)
         layout.addStretch(1)
         self._followup_row = row
         self.messages.addWidget(row)
+
+    def _ask_second_opinion(self) -> None:
+        if self._busy or not self._last_user_message:
+            return
+        question = self._last_user_message.strip()
+        if question.casefold().startswith(SECOND_OPINION_PREFIX.casefold()):
+            return
+        if mission_request(question):
+            self.status_label.setText(
+                "Write the question itself before asking for a second opinion."
+            )
+            return
+        if len(question) > 3_900:
+            self.status_label.setText(
+                "That request is too long for a side-by-side comparison."
+            )
+            return
+        self._remove_followups()
+        self.send(f"{SECOND_OPINION_PREFIX} {question}")
 
     def _retry_last(self) -> None:
         if self._busy or not self._last_user_message:

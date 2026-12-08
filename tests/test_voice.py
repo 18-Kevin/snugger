@@ -19,6 +19,15 @@ class VoiceFallbackTests(unittest.TestCase):
         with patch.object(tts, "_PIPER", True):
             self.assertTrue(tts.piper_available())
 
+    def test_signature_tone_is_low_and_measured(self) -> None:
+        self.assertEqual(tts.DEFAULT_STYLE, "signature")
+        self.assertIn("signature", tts.STYLE_PRESETS)
+        self.assertLess(tts._SAPI_PITCH["signature"], 0)
+        self.assertLess(
+            tts.STYLE_PRESETS["signature"]["pitch"],
+            tts.STYLE_PRESETS["natural"]["pitch"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

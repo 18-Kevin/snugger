@@ -15,7 +15,10 @@ from typing import Any
 from urllib.parse import urlparse, urlsplit, urlunparse
 
 MODES = ("cloud", "private", "offline")
-CLOUD_PROVIDERS = {"gemini", "openai", "anthropic", "openrouter"}
+CLOUD_PROVIDERS = {
+    "gemini", "openai", "anthropic", "openrouter",
+    "xai", "deepseek", "mistral", "groq",
+}
 
 MODE_LABELS = {
     "cloud": "Cloud and local",

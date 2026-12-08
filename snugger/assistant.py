@@ -17,9 +17,11 @@ from .context import (
 )
 from .llm import LLMClient, LLMResult
 from .logging_setup import get_logger
+from .orchestrator import mission_request, run_mission
 from .research import REPORT_MARKER, report_content, research_query
 from .reviewed_draft import is_reviewed_draft, run_reviewed_draft
 from .safety import SafetyGate
+from .second_opinion import run_second_opinion, second_opinion_request
 from .store import Store
 from .tools.base import ToolContext, ToolRegistry
 from .website_build import run_website_build, website_request
@@ -325,6 +327,20 @@ Things you already know about the person:
                 reply = self._public_research(query, ctx, on_status)
                 if reply.startswith(REPORT_MARKER):
                     meta = "Public web sources"
+            elif mission_request(text):
+                reply, meta = run_mission(
+                    text,
+                    self.store,
+                    self.llm,
+                    conversation_id,
+                    ctx.stop_event,
+                    on_status,
+                    research=self._mission_research(ctx),
+                )
+            elif second_opinion_request(text) is not None:
+                reply, meta = run_second_opinion(
+                    text, self.llm, ctx.stop_event, on_status
+                )
             elif is_reviewed_draft(text):
                 reply, meta = run_reviewed_draft(
                     text, self.store, self.llm, conversation_id,
@@ -468,6 +484,22 @@ Things you already know about the person:
             "research_topic", {"query": query, "format": "markdown"}, ctx, self.gate,
         )
         return "Stopped." if ctx.stop_event.is_set() else execution.message
+
+    def _mission_research(self, ctx: ToolContext) -> Callable[[str], str]:
+        """Give a mission step the same bounded public-web reader as chat."""
+
+        def search(query: str) -> str:
+            if ctx.stop_event.is_set():
+                return "Stopped."
+            execution = self.registry.execute_result(
+                "research_topic",
+                {"query": str(query)[:400], "format": "markdown"},
+                ctx,
+                self.gate,
+            )
+            return execution.message
+
+        return search
 
     def summarise_conversation(self, conversation_id: int) -> str:
         """Write and store a compact summary of one conversation.

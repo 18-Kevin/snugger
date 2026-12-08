@@ -10,6 +10,13 @@ from snugger.config import Config
 
 @unittest.skipUnless(sys.platform == "win32", "DPAPI is Windows-only")
 class ConfigTests(unittest.TestCase):
+    def test_new_profiles_use_the_signature_tone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Config(config_dir=Path(tmp))
+            self.assertEqual(config.get("voice_style"), "signature")
+            self.assertEqual(config.get("mission_max_tasks"), 6)
+            self.assertEqual(config.get("mission_max_calls"), 24)
+
     def test_settings_and_secrets_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

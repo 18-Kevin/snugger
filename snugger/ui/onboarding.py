@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..llm import PROVIDER_LABELS, SECRET_NAMES
+from ..llm import PROVIDER_LABELS, PROVIDER_ORDER, SECRET_NAMES
 from ..network import effective_mode
 from ..voice.tts import VOICE_CHOICES, voice_options
 from . import icons
@@ -265,7 +265,7 @@ class Onboarding(QDialog):
 
         layout.addWidget(self._field_label("Tone"))
         self.style = QComboBox()
-        current_style = str(self.window.config.get("voice_style", "warm"))
+        current_style = str(self.window.config.get("voice_style", "signature"))
         for style_id, note in STYLE_NOTES.items():
             self.style.addItem(note, style_id)
         style_index = self.style.findData(current_style)
@@ -306,7 +306,9 @@ class Onboarding(QDialog):
         )
         layout.addWidget(self._field_label("Provider"))
         self.provider = QComboBox()
-        for name in ("gemini", "openai", "anthropic", "openrouter"):
+        for name in PROVIDER_ORDER:
+            if name in {"ollama", "custom"}:
+                continue
             self.provider.addItem(PROVIDER_LABELS[name], name)
         layout.addWidget(self.provider)
 

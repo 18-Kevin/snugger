@@ -40,7 +40,7 @@ DEFAULTS: dict[str, Any] = {
     "speak_replies": True,
     "voice": "en_GB-alba-medium",
     "voice_label": "Alba",
-    "voice_style": "warm",
+    "voice_style": "signature",
     "voice_rate": 1.0,
     # Empty means the Windows default. Populated when the public build lists
     # the installed SAPI voices instead of Piper characters.
@@ -53,6 +53,10 @@ DEFAULTS: dict[str, Any] = {
     "openai_model": "gpt-4.1-mini",
     "anthropic_model": "claude-sonnet-4-20250514",
     "openrouter_model": "openai/gpt-4.1-mini",
+    "xai_model": "grok-4",
+    "deepseek_model": "deepseek-chat",
+    "mistral_model": "mistral-large-latest",
+    "groq_model": "llama-3.3-70b-versatile",
     # Empty until the person explicitly saves a local model. The default base
     # URL alone should not make an unreachable Ollama server look connected.
     "ollama_model": "",
@@ -60,6 +64,10 @@ DEFAULTS: dict[str, Any] = {
     "openai_base_url": "https://api.openai.com/v1",
     "anthropic_base_url": "https://api.anthropic.com/v1",
     "openrouter_base_url": "https://openrouter.ai/api/v1",
+    "xai_base_url": "https://api.x.ai/v1",
+    "deepseek_base_url": "https://api.deepseek.com/v1",
+    "mistral_base_url": "https://api.mistral.ai/v1",
+    "groq_base_url": "https://api.groq.com/openai/v1",
     "ollama_base_url": "http://localhost:11434/v1",
     "custom_base_url": "",
     "email_address": "",
@@ -107,6 +115,11 @@ DEFAULTS: dict[str, Any] = {
     # A retry after an uncertain response must not repeat a completed action.
     "prevent_duplicate_actions": True,
     "duplicate_action_window_seconds": 300,
+    # Deep tasks coordinate several specialist agents. These are hard bounds,
+    # not targets: they keep a run from looping or quietly spending without end.
+    "mission_max_tasks": 6,
+    "mission_max_calls": 24,
+    "mission_parallel": True,
 }
 
 _ENV_SECRETS = {
@@ -114,6 +127,10 @@ _ENV_SECRETS = {
     "openai_api_key": "OPENAI_API_KEY",
     "anthropic_api_key": "ANTHROPIC_API_KEY",
     "openrouter_api_key": "OPENROUTER_API_KEY",
+    "xai_api_key": "XAI_API_KEY",
+    "deepseek_api_key": "DEEPSEEK_API_KEY",
+    "mistral_api_key": "MISTRAL_API_KEY",
+    "groq_api_key": "GROQ_API_KEY",
     "custom_api_key": "CUSTOM_API_KEY",
     "ollama_api_key": "OLLAMA_API_KEY",
     "email_password": "SNUGGER_EMAIL_PASSWORD",

@@ -3,10 +3,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from snugger.config import Config
-from snugger.llm import LLMClient, LLMResult
+from snugger.llm import LLMClient, LLMResult, OpenAIAdapter, fetch_models
 
 
 class RouterTests(unittest.TestCase):
@@ -152,6 +152,67 @@ class RouterTests(unittest.TestCase):
             )
         self.assertTrue(result.error)
         self.assertIn("down", result.error or "")
+
+
+class DirectProviderTests(unittest.TestCase):
+    """xAI, DeepSeek, Mistral and Groq talk directly, not only via OpenRouter."""
+
+    def setUp(self) -> None:
+        self.enterContext(patch.object(Config, "_save_secrets"))
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.config = Config(config_dir=self.root / "config")
+        self.config.set_secret("gemini_api_key", "gemini-test")
+        self.config.set_secret("openai_api_key", "openai-test")
+        self.config.set_secret("xai_api_key", "xai-test")
+        self.config.set_secret("deepseek_api_key", "deepseek-test")
+        self.config.set_secret("mistral_api_key", "mistral-test")
+        self.config.set_secret("groq_api_key", "groq-test")
+        self.config.set("llm_model", "gemini-test-model")
+        self.config.set("openai_model", "openai-test-model")
+        self.config.set("ollama_base_url", "")
+        self.config.set("custom_base_url", "")
+        self.config.set("llm_provider", "auto")
+        self.client = LLMClient(self.config)
+
+    def tearDown(self) -> None:
+        for provider in ("gemini", "openai", "xai", "deepseek", "mistral", "groq"):
+            self.config.clear_secret(f"{provider}_api_key")
+        self._tmp.cleanup()
+
+    def test_direct_providers_keep_a_stable_order(self) -> None:
+        self.client.reset()
+        self.assertEqual(
+            self.client.providers(),
+            ["gemini", "openai", "xai", "deepseek", "mistral", "groq"],
+        )
+
+    def test_private_mode_hides_every_new_hosted_provider(self) -> None:
+        self.config.set("cloud_enabled", False)
+        self.client.reset()
+        self.assertEqual(self.client.providers(), [])
+
+    def test_mistral_uses_the_openai_compatible_adapter_with_its_own_url(self) -> None:
+        adapter = self.client._adapter_for("mistral")
+        self.assertIsInstance(adapter, OpenAIAdapter)
+        self.assertEqual(adapter.provider, "mistral")
+        self.assertEqual(adapter.base_url, "https://api.mistral.ai/v1")
+        self.assertEqual(adapter.key, "mistral-test")
+
+    def test_groq_catalogue_uses_its_own_endpoint_and_key(self) -> None:
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "data": [{"id": "llama-3.3-70b-versatile"}, {"id": "qwen/qwen3-32b"}]
+        }
+        with patch("snugger.llm.requests.get", return_value=response) as request:
+            models = fetch_models("groq", "groq-test", config=self.config)
+        self.assertEqual(models, ["llama-3.3-70b-versatile", "qwen/qwen3-32b"])
+        self.assertEqual(
+            request.call_args.args[0], "https://api.groq.com/openai/v1/models"
+        )
+        self.assertIn(
+            "Bearer groq-test", request.call_args.kwargs["headers"]["Authorization"]
+        )
 
 
 if __name__ == "__main__":
