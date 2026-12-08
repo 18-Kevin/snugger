@@ -88,7 +88,7 @@ ACTION_ENTRIES = (
     ("open_documents", "Open Documents", "Show the Documents folder", "folder", "documents folder open"),
     ("open_pictures", "Open Pictures", "Show the Pictures folder", "photo", "pictures photos folder open"),
     ("open_videos", "Open Videos", "Show the Videos folder", "video", "videos folder open"),
-    ("providers", "AI providers and keys", "Connect Gemini, ChatGPT, Claude or a local model", "sparkle", "ai providers keys settings gemini chatgpt claude openrouter ollama"),
+    ("providers", "AI providers and keys", "Connect Gemini, ChatGPT, Claude, xAI, DeepSeek, Mistral, Groq or a local model", "sparkle", "ai providers keys settings gemini chatgpt claude openrouter xai deepseek mistral groq ollama"),
 )
 
 CATEGORY_ORDER = {

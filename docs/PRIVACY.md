@@ -66,9 +66,29 @@ result can contain an email body, a document excerpt, a file name or a web page,
 so review what you ask Snugger to read before sending it to a cloud model.
 
 Turn this off in **Settings → Permissions → Allow cloud AI providers**. With it
-off, the router refuses Gemini, OpenAI, Anthropic and OpenRouter. A local Ollama
-server or a local OpenAI-compatible endpoint can still be used. The setting is
-enforced in `snugger/llm.py`, not just displayed in the interface.
+off, the router refuses every hosted provider. A local Ollama server or a local
+OpenAI-compatible endpoint can still be used. The setting is enforced in
+`snugger/llm.py`, not just displayed in the interface.
+
+### Website projects
+
+Each website role receives the written brief and the saved project data it
+needs for its own pass. Auto routing can use another permitted provider for
+review. Pin a provider in Settings to keep passes on that provider, or choose
+private mode with a local endpoint. Website checkpoints are stored in the
+active conversation. Deleting the conversation removes its checkpoint.
+Selecting Export writes a copy to the path you choose.
+
+### Deep tasks and second opinions
+
+A deep task sends the goal, the written plan and the specialist results each
+step needs. Auto routing can use different permitted providers for different
+steps, and the independent verifier sees the goal and the actual step results or
+failures. Only a research step can read public pages; its report is passed to
+later steps as untrusted data. Mission checkpoints and the saved report stay in
+the active conversation and are deleted with it. A second opinion is opt-in: it
+sends the written question, without conversation history, memory or tools, to
+every connected provider so their answers can be compared side by side.
 
 ### Mail
 

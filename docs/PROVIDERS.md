@@ -1,9 +1,10 @@
 # AI providers and keys
 
-Snugger can talk to Gemini, OpenAI/ChatGPT, Anthropic/Claude, OpenRouter, a local
-Ollama server, or any OpenAI-compatible endpoint. You do not need all of them.
-One working provider is enough, and **Auto** moves to another connected provider
-when one is busy or rejects a model.
+Snugger can talk to Gemini, OpenAI/ChatGPT, Anthropic/Claude, OpenRouter, xAI,
+DeepSeek, Mistral, Groq, a local Ollama server, or any OpenAI-compatible
+endpoint. You do not need all of them. One working provider is enough, and
+**Auto** moves to another connected provider when one is busy or rejects a
+model.
 
 ## The important distinction: app subscription vs API key
 
@@ -77,6 +78,26 @@ OpenRouter model IDs look like `openai/gpt-6.2-astra` or
 `anthropic/claude-sonnet-4`. The fetched list is authoritative. OpenRouter may
 add a small routing fee on top of the model price.
 
+## xAI, DeepSeek, Mistral and Groq
+
+These providers have their own OpenAI-compatible endpoints, so they do not need
+OpenRouter. The steps are the same:
+
+1. Create an API key in the provider's console:
+   - xAI: <https://console.x.ai/>
+   - DeepSeek: <https://platform.deepseek.com/api_keys>
+   - Mistral: <https://console.mistral.ai/api-keys>
+   - Groq: <https://console.groq.com/keys>
+2. In Snugger: **Settings → Intelligence → Set up a provider**, choose the
+   provider, paste the key, and save.
+3. Press **Test key & fetch models** and choose a model from the fetched list.
+
+Example defaults are `grok-4` for xAI, `deepseek-chat` for DeepSeek,
+`mistral-large-latest` for Mistral and `llama-3.3-70b-versatile` for Groq. Model
+names change; the fetched list is authoritative. These are hosted services and
+follow the same cloud/private/offline network policy as the other hosted
+providers. A consumer chat subscription is separate from API billing.
+
 ## Ollama (fully local)
 
 1. Install Ollama from <https://ollama.com/download>.
@@ -104,6 +125,10 @@ GEMINI_API_KEY
 OPENAI_API_KEY
 ANTHROPIC_API_KEY
 OPENROUTER_API_KEY
+XAI_API_KEY
+DEEPSEEK_API_KEY
+MISTRAL_API_KEY
+GROQ_API_KEY
 OLLAMA_API_KEY
 CUSTOM_API_KEY
 ```

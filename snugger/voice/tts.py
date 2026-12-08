@@ -38,17 +38,22 @@ VOICE_CHOICES = {
 }
 
 STYLE_PRESETS = {
+    # The deliberate default: warm, low, measured and clear. It is a tone, not
+    # a claim that the private reference recording has been cloned.
+    "signature": {"pitch": 0.945, "rate": 0.975, "noise": 0.56, "noise_w": 0.68, "lowpass": 0.20, "room": 0.085},
     "warm": {"pitch": 0.97, "rate": 0.98, "noise": 0.55, "noise_w": 0.68, "lowpass": 0.22, "room": 0.10},
     "natural": {"pitch": 1.0, "rate": 1.0, "noise": 0.6, "noise_w": 0.75, "lowpass": 0.32, "room": 0.05},
     "bright": {"pitch": 1.035, "rate": 1.03, "noise": 0.65, "noise_w": 0.8, "lowpass": 0.45, "room": 0.04},
     "deep": {"pitch": 0.93, "rate": 0.96, "noise": 0.5, "noise_w": 0.62, "lowpass": 0.18, "room": 0.13},
 }
 
+DEFAULT_STYLE = "signature"
+
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 _PIPER: bool | None = None
 _SAPI_VOICES: list[tuple[str, str]] | None = None
-_SAPI_PITCH = {"warm": -1, "natural": 0, "bright": 2, "deep": -3}
+_SAPI_PITCH = {"signature": -2, "warm": -1, "natural": 0, "bright": 2, "deep": -3}
 _SAPI_ASYNC = 1
 _SAPI_PURGE = 2
 _SAPI_XML = 8
@@ -119,7 +124,7 @@ def voice_options(
 def sapi_rate(config: Config) -> int:
     """Map pace and tone onto SAPI's -10..10 rate."""
     style = STYLE_PRESETS.get(
-        str(config.get("voice_style", "warm")).lower(), STYLE_PRESETS["warm"]
+        str(config.get("voice_style", DEFAULT_STYLE)).lower(), STYLE_PRESETS[DEFAULT_STYLE]
     )
     try:
         pace = float(config.get("voice_rate", 1.0) or 1.0)
@@ -145,8 +150,8 @@ def _apply_sapi_settings(voice, config: Config) -> None:
 
 
 def _sapi_payload(text: str, config: Config) -> tuple[str, int]:
-    style = str(config.get("voice_style", "warm")).lower()
-    pitch = _SAPI_PITCH.get(style, _SAPI_PITCH["warm"])
+    style = str(config.get("voice_style", DEFAULT_STYLE)).lower()
+    pitch = _SAPI_PITCH.get(style, _SAPI_PITCH[DEFAULT_STYLE])
     if pitch == 0:
         return text, _SAPI_ASYNC | _SAPI_PLAIN
     payload = f'<pitch middle="{pitch}">{escape(text)}</pitch>'
@@ -415,8 +420,8 @@ class Speaker:
             self.on_status("Voice ready")
 
     def _style(self) -> dict:
-        name = str(self.config.get("voice_style", "warm")).lower()
-        return STYLE_PRESETS.get(name, STYLE_PRESETS["warm"])
+        name = str(self.config.get("voice_style", DEFAULT_STYLE)).lower()
+        return STYLE_PRESETS.get(name, STYLE_PRESETS[DEFAULT_STYLE])
 
     def _synthesize_cached(self, text: str) -> tuple[np.ndarray, int]:
         style = self._style()

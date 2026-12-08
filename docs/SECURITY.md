@@ -66,9 +66,9 @@ deadline.
 
 Snugger contacts a service only when the feature needs it:
 
-- the selected AI provider (Gemini, OpenAI, Anthropic, OpenRouter, a local
-  Ollama server, or a custom OpenAI-compatible endpoint) for chat and tool
-  selection;
+- the selected AI provider (Gemini, OpenAI, Anthropic, OpenRouter, xAI,
+  DeepSeek, Mistral, Groq, a local Ollama server, or a custom
+  OpenAI-compatible endpoint) for chat and tool selection;
 - the mail server for IMAP/SMTP;
 - a weather, news or web-search endpoint for those tools;
 - the voice-model host when a Piper voice or Whisper model is first downloaded.

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QSlider,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -39,6 +40,7 @@ from ...llm import (
     MODEL_PRESETS,
     PROVIDER_KEY_URLS,
     PROVIDER_LABELS,
+    PROVIDER_ORDER,
     SECRET_NAMES,
     capability_label,
     fetch_models,
@@ -72,6 +74,7 @@ VOICE_NOTES = {
 }
 
 STYLE_NOTES = {
+    "signature": "Signature · low, unhurried and close",
     "warm": "Warm · softer edges, a little air",
     "natural": "Natural · closest to the raw model",
     "bright": "Bright · quicker, lighter",
@@ -121,16 +124,27 @@ PROVIDER_NOTES = {
     ),
     "anthropic": "Create a Claude API key in the Anthropic Console. A Claude app plan is separate.",
     "openrouter": "One OpenRouter key can reach many hosted models, including OpenAI and Anthropic models.",
+    "xai": "An xAI API key reaches Grok models directly. A consumer subscription is separate.",
+    "deepseek": "A DeepSeek API key reaches the chat and reasoner models. Usage is billed separately.",
+    "mistral": "A Mistral API key reaches its hosted models and Codestral. Model names can be fetched below.",
+    "groq": "Groq hosts open models on fast inference hardware. Model names can be fetched below.",
     "ollama": "Local models run on this laptop. No key and no cloud request are needed.",
     "custom": "Any OpenAI-compatible server. Keep the base URL local if you want no cloud traffic.",
 }
 
-PROVIDER_ORDER = ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom")
+KEY_REQUIRED = {
+    "gemini", "openai", "anthropic", "openrouter",
+    "xai", "deepseek", "mistral", "groq",
+}
 MODEL_SETTINGS = {
     "gemini": "llm_model",
     "openai": "openai_model",
     "anthropic": "anthropic_model",
     "openrouter": "openrouter_model",
+    "xai": "xai_model",
+    "deepseek": "deepseek_model",
+    "mistral": "mistral_model",
+    "groq": "groq_model",
     "ollama": "ollama_model",
     "custom": "custom_model",
 }
@@ -138,6 +152,10 @@ BASE_SETTINGS = {
     "openai": "openai_base_url",
     "anthropic": "anthropic_base_url",
     "openrouter": "openrouter_base_url",
+    "xai": "xai_base_url",
+    "deepseek": "deepseek_base_url",
+    "mistral": "mistral_base_url",
+    "groq": "groq_base_url",
     "ollama": "ollama_base_url",
     "custom": "custom_base_url",
 }
@@ -146,6 +164,10 @@ KEY_HINTS = {
     "openai": "Paste a key from platform.openai.com/api-keys",
     "anthropic": "Paste a key from console.anthropic.com",
     "openrouter": "Paste a key from openrouter.ai/keys",
+    "xai": "Paste a key from console.x.ai",
+    "deepseek": "Paste a key from platform.deepseek.com/api_keys",
+    "mistral": "Paste a key from console.mistral.ai/api-keys",
+    "groq": "Paste a key from console.groq.com/keys",
     "ollama": "Optional for a local server",
     "custom": "Optional if your endpoint needs no key",
 }
@@ -501,7 +523,7 @@ class SettingsPage(QWidget):
         style_box.setSpacing(4)
         style_box.addWidget(self._label("Tone"))
         self.style = QComboBox()
-        current_style = str(self.window.config.get("voice_style", "warm"))
+        current_style = str(self.window.config.get("voice_style", "signature"))
         for style_id, note in STYLE_NOTES.items():
             self.style.addItem(note, style_id)
         style_index = self.style.findData(current_style)
@@ -900,6 +922,50 @@ class SettingsPage(QWidget):
         self.key_status.setObjectName("Tiny")
         self.key_status.setWordWrap(True)
         body.addWidget(self.key_status)
+
+        mission_grid = QGridLayout()
+        mission_grid.setHorizontalSpacing(12)
+        mission_grid.setVerticalSpacing(4)
+        tasks_wrap = QWidget()
+        tasks_box = QVBoxLayout(tasks_wrap)
+        tasks_box.setContentsMargins(0, 0, 0, 0)
+        tasks_box.setSpacing(4)
+        tasks_box.addWidget(self._label("Deep-task steps"))
+        self.mission_tasks = QSpinBox()
+        self.mission_tasks.setRange(1, 10)
+        self.mission_tasks.setValue(
+            max(1, min(10, int(self.window.config.get("mission_max_tasks", 6) or 6)))
+        )
+        tasks_box.addWidget(self.mission_tasks)
+        mission_grid.addWidget(tasks_wrap, 0, 0)
+        calls_wrap = QWidget()
+        calls_box = QVBoxLayout(calls_wrap)
+        calls_box.setContentsMargins(0, 0, 0, 0)
+        calls_box.setSpacing(4)
+        calls_box.addWidget(self._label("Model calls per run"))
+        self.mission_calls = QSpinBox()
+        self.mission_calls.setRange(6, 40)
+        self.mission_calls.setValue(
+            max(6, min(40, int(self.window.config.get("mission_max_calls", 24) or 24)))
+        )
+        calls_box.addWidget(self.mission_calls)
+        mission_grid.addWidget(calls_wrap, 0, 1)
+        mission_grid.setColumnStretch(0, 1)
+        mission_grid.setColumnStretch(1, 1)
+        body.addLayout(mission_grid)
+        mission_actions = QHBoxLayout()
+        mission_actions.setSpacing(8)
+        save_mission = PillButton("Save deep-task limits", "check", "ghost")
+        save_mission.clicked.connect(self._save_mission_budgets)
+        mission_actions.addWidget(save_mission)
+        mission_note = QLabel(
+            "Limits apply to each run. A stopped or interrupted run can resume "
+            "within a fresh budget."
+        )
+        mission_note.setObjectName("Tiny")
+        mission_note.setWordWrap(True)
+        mission_actions.addWidget(mission_note, 1)
+        body.addLayout(mission_actions)
 
         note = QLabel(
             "Snugger sends only the conversation and the tool results a request "
@@ -1585,6 +1651,17 @@ class SettingsPage(QWidget):
         if value:
             self.model_field.setText(value)
 
+    def _save_mission_budgets(self) -> None:
+        if self._loading:
+            return
+        self.window.config.update(
+            {
+                "mission_max_tasks": int(self.mission_tasks.value()),
+                "mission_max_calls": int(self.mission_calls.value()),
+            }
+        )
+        self._flash_saved("Deep-task limits saved")
+
     def _save_depth(self) -> None:
         if self._loading:
             return
@@ -1669,7 +1746,7 @@ class SettingsPage(QWidget):
             SECRET_NAMES[provider]
         )
         base = self.base_url.text().strip() if BASE_SETTINGS.get(provider) else ""
-        if provider in {"gemini", "openai", "anthropic", "openrouter"} and not key:
+        if provider in KEY_REQUIRED and not key:
             self.provider_test_status.setStyleSheet(
                 f"color: {PALETTE['danger']}; font-size: 11px;"
             )
@@ -1743,7 +1820,7 @@ class SettingsPage(QWidget):
             return
         if (
             key == ""
-            and provider in {"gemini", "openai", "anthropic", "openrouter"}
+            and provider in KEY_REQUIRED
             and not self.window.config.has_secret(SECRET_NAMES[provider])
         ):
             self.key_status.setText(f"Paste a {label} key first.")

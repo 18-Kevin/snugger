@@ -15,7 +15,7 @@ from .paths import DATABASE_FILE
 
 log = get_logger("snugger.store")
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -165,6 +165,38 @@ CREATE TRIGGER IF NOT EXISTS remove_conversation_reviewed_draft
     AFTER DELETE ON conversations
 BEGIN
     DELETE FROM reviewed_drafts WHERE conversation_id = OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS website_builds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL UNIQUE,
+    goal TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT '{}',
+    revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER IF NOT EXISTS remove_conversation_website
+    AFTER DELETE ON conversations
+BEGIN
+    DELETE FROM website_builds WHERE conversation_id = OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    state TEXT NOT NULL DEFAULT '{}',
+    revision INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_conversation
+    ON jobs(conversation_id, kind, created_at);
+CREATE TRIGGER IF NOT EXISTS remove_conversation_jobs
+    AFTER DELETE ON conversations
+BEGIN
+    DELETE FROM jobs WHERE conversation_id = OLD.id;
 END;
 
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(done, due_at);
@@ -1083,6 +1115,118 @@ class Store:
             )
             return result.rowcount > 0
 
+    def start_website_build(self, conversation_id: int, goal: str) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "INSERT OR IGNORE INTO website_builds (conversation_id, goal) "
+                "SELECT id, ? FROM conversations WHERE id = ?",
+                (goal, conversation_id),
+            )
+            return result.rowcount > 0
+
+    def get_website_build(self, conversation_id: int) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM website_builds WHERE conversation_id = ?", (conversation_id,))
+        if row is not None:
+            row["state"] = json.loads(row["state"])
+        return row
+
+    def checkpoint_website_build(self, build_id: int, revision: int, state: dict[str, Any]) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE website_builds SET state = ?, revision = revision + 1 "
+                "WHERE id = ? AND revision = ?",
+                (json.dumps(state, ensure_ascii=False), build_id, revision),
+            )
+            return result.rowcount > 0
+
+    # ------------------------------------------------------------------- jobs
+
+    def start_job(self, conversation_id: int, kind: str, goal: str) -> int:
+        """Create a resumable job owned by an existing saved conversation."""
+        stamp = now_iso()
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "INSERT INTO jobs "
+                "(conversation_id, kind, goal, status, state, revision, created_at, updated_at) "
+                "SELECT id, ?, ?, 'active', '{}', 0, ?, ? FROM conversations WHERE id = ?",
+                (kind, goal, stamp, stamp, conversation_id),
+            )
+            return int(result.lastrowid) if result.rowcount else 0
+
+    def get_job(self, job_id: int) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+        if row is not None:
+            try:
+                row["state"] = json.loads(row["state"])
+            except (TypeError, ValueError):
+                row["state"] = {}
+        return row
+
+    def latest_job(
+        self,
+        conversation_id: int,
+        kind: str,
+        statuses: tuple[str, ...] = ("active", "paused"),
+    ) -> dict[str, Any] | None:
+        """The newest unfinished job of one kind in a conversation."""
+        if not statuses:
+            return None
+        placeholders = ", ".join("?" for _ in statuses)
+        row = self._one(
+            "SELECT * FROM jobs WHERE conversation_id = ? AND kind = ? "
+            f"AND status IN ({placeholders}) ORDER BY created_at DESC, id DESC LIMIT 1",
+            (conversation_id, kind, *statuses),
+        )
+        if row is not None:
+            try:
+                row["state"] = json.loads(row["state"])
+            except (TypeError, ValueError):
+                row["state"] = {}
+        return row
+
+    def list_jobs(self, conversation_id: int, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self._all(
+            "SELECT * FROM jobs WHERE conversation_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (conversation_id, max(1, min(100, int(limit)))),
+        )
+        for row in rows:
+            try:
+                row["state"] = json.loads(row["state"])
+            except (TypeError, ValueError):
+                row["state"] = {}
+        return rows
+
+    def checkpoint_job(
+        self,
+        job_id: int,
+        revision: int,
+        state: dict[str, Any],
+        status: str = "active",
+    ) -> bool:
+        """Save a job only if no other worker changed it since it was read."""
+        payload = json.dumps(state, ensure_ascii=False)
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE jobs SET state = ?, revision = revision + 1, status = ?, "
+                "updated_at = ? WHERE id = ? AND revision = ?",
+                (payload, status, now_iso(), job_id, revision),
+            )
+            return result.rowcount > 0
+
+    def set_job_status(self, job_id: int, status: str) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
+                (status, now_iso(), job_id),
+            )
+            return result.rowcount > 0
+
+    def delete_job(self, job_id: int) -> bool:
+        with self._lock, self._conn:
+            result = self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            return result.rowcount > 0
+
     # --------------------------------------------------------------- messages
 
     def add_message(
@@ -1155,6 +1299,7 @@ class Store:
         with self._lock:
             self._conn.execute("DELETE FROM messages")
             self._conn.execute("DELETE FROM reviewed_drafts")
+            self._conn.execute("DELETE FROM website_builds")
             self._conn.execute("UPDATE conversations SET summary = ''")
             self._conn.commit()
 

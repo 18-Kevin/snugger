@@ -6,13 +6,15 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from tests.qtapp import APP
+from tests.test_website_build import FILES, PLAN, _result
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QFileDialog, QMenu, QPushButton
 
 from snugger.calculator import calculate_request
 from snugger.config import Config
@@ -276,3 +278,27 @@ class ChatFirstTests(unittest.TestCase):
         plot.redraw()
         self.assertFalse(plot.export.isEnabled())
         plot.close()
+
+    def test_chat_build_keeps_files_editable_and_exports_a_complete_site(self) -> None:
+        self.chat.input.setPlainText("A static page with the library's opening hours.")
+        self.chat._start_website()
+        with patch.object(self.window.assistant.llm, "generate", side_effect=[
+            _result(PLAN), _result({"files": FILES}), _result({"issues": []}, "openai"),
+        ]):
+            QTest.keyClick(self.chat.input, Qt.Key.Key_Return)
+            deadline = time.monotonic() + 12
+            while self.chat.busy and time.monotonic() < deadline:
+                QTest.qWait(25)
+            self.assertFalse(self.chat.busy)
+        self.assertIn("Website package ready", self.chat._last_answer_bubble.raw_text)
+        menu = QMenu(self.chat)
+        self.chat._website_menu(menu)
+        files = next(action.menu() for action in menu.actions() if action.text() == "Website files")
+        next(action for action in files.actions() if action.text() == "index.html").trigger()
+        self.assertIn("Library hours", self.chat.artifacts.editor.toPlainText())
+        target = self.store.db_path.parent / "library.zip"
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+            next(action for action in menu.actions() if action.text() == "Export website ZIP").trigger()
+        with ZipFile(target) as archive:
+            self.assertEqual(archive.read("styles.css").decode(), FILES["styles.css"])
+            self.assertIn("SHA256SUMS.txt", archive.namelist())

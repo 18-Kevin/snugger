@@ -7,8 +7,8 @@ Snugger sits in the tray, listens for **“Hey Snugger”**, and handles the sma
 things: tasks, reminders, a local calendar, email, files and photos, apps, volume,
 weather and short web lookups. It speaks with a local voice and keeps its state
 on the machine. Chat and tool calling can use Gemini, ChatGPT, Claude,
-OpenRouter, a local Ollama model or a compatible endpoint — one conversation,
-several providers, no need to leave the app.
+OpenRouter, xAI, DeepSeek, Mistral, Groq, a local Ollama model or a compatible
+endpoint — one conversation, several providers, no need to leave the app.
 
 Snugger opens to chat with recent conversations and projects in the sidebar.
 Use the composer to attach documents, start research, schedule an event, or
@@ -25,6 +25,21 @@ steps.
 
 ## What it can do
 
+- **Build a static website** — choose **+ → Build a website** in a saved chat.
+  A planner defines the files and acceptance checks, a builder creates the
+  site, and a reviewer checks it. Snugger can make one repair and resume from
+  a saved stage if interrupted. Inspect files in the artifact editor or
+  export the checked site as a ZIP with SHA-256 checksums.
+- **Deep tasks** — choose **+ → Deep task (multi-agent)** or type
+  “Deep task: [goal]”. A planner splits the goal into up to six dependent
+  steps, specialist agents do the work, and an independent verifier checks the
+  combined result. One repair pass handles concrete findings. Progress is saved,
+  so **Resume deep task** continues after a stop or provider outage. Only a
+  research step reads public pages, and every step runs without tools. Step and
+  model-call limits are adjustable in Settings.
+- **Second opinion** — choose **+ → Ask for a second opinion** to send the same
+  written question to every connected provider independently. Answers keep their
+  provider labels, failures stay visible, and Snugger does not merge them.
 - **Research with sources** — choose **+ → Research with sources** or type
   “Research with sources: [topic]”. Snugger searches the public web and
   returns clickable sources, with separate labels for page excerpts and
@@ -56,10 +71,11 @@ steps.
 - **Search everything** — `Ctrl+K` opens one palette over pages, actions, tasks,
   calendar events, notes, cached mail, recent files and a web fallback.
 - **Multiple AI providers** — Gemini, OpenAI/ChatGPT, Anthropic/Claude,
-  OpenRouter, Ollama and custom OpenAI-compatible endpoints. “Auto” tries every
-  connected provider in order; you can pin one in Settings. Keys are encrypted
-  with Windows DPAPI. The model picker includes **GPT-6.2 Astra**, and **Test key
-  & fetch models** verifies a key without spending chat tokens.
+  OpenRouter, xAI, DeepSeek, Mistral, Groq, Ollama and custom
+  OpenAI-compatible endpoints. “Auto” tries every connected provider in order;
+  you can pin one in Settings. Keys are encrypted with Windows DPAPI. The model
+  picker includes **GPT-6.2 Astra**, and **Test key & fetch models** verifies a
+  key without spending chat tokens.
 - **Answer depth** — Detailed, Balanced or Concise. Detailed is the default and
   asks for complete answers with steps, code and checks instead of a one-line
   summary.
@@ -69,8 +85,8 @@ steps.
 - **Laptop control** — volume, brightness, media keys, lock, sleep, shutdown,
   opening apps. Power actions and closing programs ask first.
 - **Voice** — local speech-to-text with faster-whisper and local speech with
-  Piper (owner build) or the built-in Windows voice. Four Piper characters, four
-  tone presets and adjustable pace.
+  Piper (owner build) or the built-in Windows voice. Four Piper characters, five
+  tone presets including the low Signature default, and adjustable pace.
 - **Profiles** — separate `config` and `data` folders for another person, so two
   people can use one install without sharing a database or keys.
 - **One running copy** — a second launch asks the first window to come forward
@@ -88,8 +104,7 @@ These are enforced in code, not just promised:
 - **Strict confirmations** can ask before every tool call, including reads and
   small changes. Choose this in Settings → Permissions or the first-run wizard.
 - **Allow cloud AI providers** can be switched off. The router then refuses
-  Gemini, OpenAI, Claude and OpenRouter and only uses local Ollama or a local
-  custom endpoint.
+  every hosted provider and only uses local Ollama or a local custom endpoint.
 - File reads are restricted to Documents, Desktop, Downloads, Pictures, Videos,
   Music and Snugger's data folder. Windows known folders are used, so
   OneDrive-redirected Desktop, Documents and Pictures still work. Credential
@@ -174,6 +189,10 @@ providers:
 | ChatGPT / OpenAI | platform.openai.com/api-keys | `api.openai.com/v1` | `gpt-6.2-astra` |
 | Claude / Anthropic | console.anthropic.com | `api.anthropic.com/v1` | `claude-sonnet-4-20250514` |
 | OpenRouter | openrouter.ai/keys | `openrouter.ai/api/v1` | `openai/gpt-6.2-astra` |
+| xAI | console.x.ai | `api.x.ai/v1` | `grok-4` |
+| DeepSeek | platform.deepseek.com/api_keys | `api.deepseek.com/v1` | `deepseek-chat` |
+| Mistral | console.mistral.ai/api-keys | `api.mistral.ai/v1` | `mistral-large-latest` |
+| Groq | console.groq.com/keys | `api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
 | Ollama | usually none | `localhost:11434/v1` | `llama3.2` |
 | Custom | optional | your URL | your model |
 
@@ -189,7 +208,8 @@ Notes:
 - Model names are editable. Provider catalogues change; if a model returns 404,
   use the fetched model list or enter a current model ID.
 - Keys can also come from `GEMINI_API_KEY`, `OPENAI_API_KEY`,
-  `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_API_KEY` or
+  `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`,
+  `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `OLLAMA_API_KEY` or
   `CUSTOM_API_KEY`, but DPAPI storage in Settings is safer.
 - The status line shows the connected order and whether chat is ready.
 - Full steps and troubleshooting: [docs/PROVIDERS.md](docs/PROVIDERS.md).

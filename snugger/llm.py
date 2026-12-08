@@ -88,6 +88,30 @@ PROVIDER_CAPABILITIES = {
         "tools": True,
         "search": True,
     },
+    "xai": {
+        "streaming": True,
+        "reasoning": False,
+        "tools": True,
+        "search": False,
+    },
+    "deepseek": {
+        "streaming": True,
+        "reasoning": False,
+        "tools": True,
+        "search": False,
+    },
+    "mistral": {
+        "streaming": True,
+        "reasoning": False,
+        "tools": True,
+        "search": False,
+    },
+    "groq": {
+        "streaming": True,
+        "reasoning": False,
+        "tools": True,
+        "search": False,
+    },
     "ollama": {
         "streaming": True,
         "reasoning": False,
@@ -262,15 +286,36 @@ PROVIDER_LABELS = {
     "openai": "ChatGPT",
     "anthropic": "Claude",
     "openrouter": "OpenRouter",
+    "xai": "xAI",
+    "deepseek": "DeepSeek",
+    "mistral": "Mistral",
+    "groq": "Groq",
     "ollama": "Local model",
     "custom": "Custom endpoint",
 }
+
+PROVIDER_ORDER = (
+    "gemini",
+    "openai",
+    "anthropic",
+    "openrouter",
+    "xai",
+    "deepseek",
+    "mistral",
+    "groq",
+    "ollama",
+    "custom",
+)
 
 DEFAULT_MODELS = {
     "gemini": DEFAULT_MODEL,
     "openai": "gpt-4.1-mini",
     "anthropic": "claude-sonnet-4-20250514",
     "openrouter": "openai/gpt-4.1-mini",
+    "xai": "grok-4",
+    "deepseek": "deepseek-chat",
+    "mistral": "mistral-large-latest",
+    "groq": "llama-3.3-70b-versatile",
     "ollama": "llama3.2",
     "custom": "",
 }
@@ -279,6 +324,10 @@ DEFAULT_BASE_URLS = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com/v1",
     "openrouter": "https://openrouter.ai/api/v1",
+    "xai": "https://api.x.ai/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "groq": "https://api.groq.com/openai/v1",
     "ollama": "http://localhost:11434/v1",
     "custom": "",
 }
@@ -308,6 +357,25 @@ MODEL_PRESETS = {
         "openai/gpt-4.1-mini",
         "anthropic/claude-sonnet-4",
     ],
+    "xai": [
+        "grok-4",
+        "grok-3",
+        "grok-3-mini",
+    ],
+    "deepseek": [
+        "deepseek-chat",
+        "deepseek-reasoner",
+    ],
+    "mistral": [
+        "mistral-large-latest",
+        "mistral-small-latest",
+        "codestral-latest",
+    ],
+    "groq": [
+        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3-32b",
+    ],
     "ollama": [
         "llama3.2",
         "qwen3",
@@ -321,6 +389,10 @@ PROVIDER_KEY_URLS = {
     "openai": "https://platform.openai.com/api-keys",
     "anthropic": "https://console.anthropic.com/settings/keys",
     "openrouter": "https://openrouter.ai/keys",
+    "xai": "https://console.x.ai/",
+    "deepseek": "https://platform.deepseek.com/api_keys",
+    "mistral": "https://console.mistral.ai/api-keys",
+    "groq": "https://console.groq.com/keys",
     "ollama": "https://ollama.com/download",
     "custom": "",
 }
@@ -330,6 +402,10 @@ SECRET_NAMES = {
     "openai": "openai_api_key",
     "anthropic": "anthropic_api_key",
     "openrouter": "openrouter_api_key",
+    "xai": "xai_api_key",
+    "deepseek": "deepseek_api_key",
+    "mistral": "mistral_api_key",
+    "groq": "groq_api_key",
     "ollama": "ollama_api_key",
     "custom": "custom_api_key",
 }
@@ -339,6 +415,10 @@ ENV_NAMES = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
+    "xai": "XAI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+    "mistral": "MISTRAL_API_KEY",
+    "groq": "GROQ_API_KEY",
     "ollama": "OLLAMA_API_KEY",
     "custom": "CUSTOM_API_KEY",
 }
@@ -725,7 +805,7 @@ def _openai_tool_calls(raw_calls: list[dict[str, Any]]) -> list[ToolCall]:
 
 
 class OpenAIAdapter:
-    """Chat Completions, used by OpenAI, OpenRouter, Ollama and custom servers."""
+    """Chat Completions, used by OpenAI-compatible providers and local servers."""
 
     def __init__(
         self,
@@ -821,7 +901,7 @@ class OpenAIAdapter:
         started = time.monotonic()
         if on_chunk is not None:
             payload["stream"] = True
-            if self.provider in {"openai", "openrouter"}:
+            if self.provider in {"openai", "openrouter", "xai", "deepseek", "groq"}:
                 payload["stream_options"] = {"include_usage": True}
             response = requests.post(
                 f"{self.base_url}/chat/completions",
@@ -1870,7 +1950,7 @@ class LLMClient:
 
     def configured_models(self) -> list[tuple[str, str]]:
         """Models the user can select without changing the current privacy policy."""
-        order = ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom")
+        order = PROVIDER_ORDER
         return [
             (provider, self._model(provider))
             for provider in order
@@ -2023,7 +2103,7 @@ class LLMClient:
             )
         configured = [
             name
-            for name in ("gemini", "openai", "anthropic", "openrouter", "ollama", "custom")
+            for name in PROVIDER_ORDER
             if self._configured(name)
         ]
         if configured and mode != "cloud":
@@ -2069,6 +2149,8 @@ class LLMClient:
         *,
         prefer_reasoning: bool = False,
         output_limit: int | None = None,
+        different_from: str = "",
+        attempt_limit: int | None = None,
     ) -> LLMResult:
         if stop_event is not None and stop_event.is_set():
             return LLMResult(cancelled=True, finish_reason="cancelled")
@@ -2076,14 +2158,18 @@ class LLMClient:
         if not providers:
             return LLMResult(error=self._unavailable_error())
         auto = str(self.config.get("llm_provider", DEFAULT_PROVIDER) or "auto").lower() == "auto"
-        if auto and prefer_reasoning:
+        if auto and (prefer_reasoning or different_from):
             providers = sorted(
                 providers,
-                key=lambda provider: not is_reasoning_model(provider, self._model(provider)),
+                key=lambda provider: (
+                    provider == different_from,
+                    prefer_reasoning and not is_reasoning_model(provider, self._model(provider)),
+                ),
             )
         errors: list[str] = []
         last_error: ProviderError | None = None
         emitted = False
+        attempts = 0
 
         def emit(chunk: str) -> None:
             nonlocal emitted
@@ -2092,6 +2178,8 @@ class LLMClient:
                 on_chunk(chunk)
 
         for provider in providers:
+            if attempt_limit is not None and attempts >= attempt_limit:
+                break
             try:
                 self._validate_provider_endpoint(provider)
             except NetworkPolicyError as exc:
@@ -2100,12 +2188,15 @@ class LLMClient:
                 continue
             models = (
                 self._models()
-                if provider == "gemini"
+                if provider == "gemini" and attempt_limit is None
                 else [self._model(provider)]
             )
             for model in models:
+                if attempt_limit is not None and attempts >= attempt_limit:
+                    break
                 if stop_event is not None and stop_event.is_set():
                     return LLMResult(cancelled=True, finish_reason="cancelled")
+                attempts += 1
                 options = self.generation_options(provider, model, history)
                 if output_limit is not None:
                     options.max_output_tokens = min(options.max_output_tokens, output_limit)
@@ -2207,10 +2298,21 @@ class LLMClient:
         history: list[dict[str, Any]],
         system: str,
         temperature: float | None = None,
+        stop_event: threading.Event | None = None,
     ) -> list[LLMResult]:
         """Ask each configured provider the same thing, without tools."""
         results: list[LLMResult] = []
         for provider in self.providers():
+            if stop_event is not None and stop_event.is_set():
+                results.append(
+                    LLMResult(
+                        provider=provider,
+                        model=self._model(provider),
+                        cancelled=True,
+                        finish_reason="cancelled",
+                    )
+                )
+                break
             model = (
                 self._models()[0]
                 if provider == "gemini"
@@ -2221,7 +2323,7 @@ class LLMClient:
                 options.temperature = float(temperature)
             try:
                 result = self._adapter_for(provider).generate(
-                    model, history, system, [], options
+                    model, history, system, [], options, stop_event=stop_event
                 )
             except Exception as exc:
                 results.append(
